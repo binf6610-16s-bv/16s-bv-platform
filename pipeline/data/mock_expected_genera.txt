@@ -1,0 +1,19 @@
+# The 20 strains of BEI HM-782D and HM-783D, as 17 genera in SILVA 138.2's names.
+# Check each name against the reference built in step 5 (for example "Clostridium sensu stricto 1").
+Acinetobacter
+Bacillus
+Bacteroides
+Cereibacter
+Clostridium
+Cutibacterium
+Deinococcus
+Enterococcus
+Escherichia-Shigella
+Helicobacter
+Lactobacillus
+Listeria
+Neisseria
+Pseudomonas
+Schaalia
+Staphylococcus
+Streptococcus
