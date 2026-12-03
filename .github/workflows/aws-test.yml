@@ -2,6 +2,11 @@ name: AWS Authentication Test
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - devops-infrastructure
+    paths:
+      - '.github/workflows/aws-test.yml'
 
 permissions:
   contents: read
