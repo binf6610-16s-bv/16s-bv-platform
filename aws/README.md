@@ -1,5 +1,13 @@
 # AWS Infrastructure Setup
 
+## Repository Structure
+
+The following diagram illustrates the desired repository
+structure, including the AWS infrastructure configuration,
+CI/CD workflows, and scientific pipeline components.
+
+![Repository Structure](images/repository-structure.png)
+
 ## 0. Configure the AWS Environment
 
 Verify the authenticated AWS identity:
