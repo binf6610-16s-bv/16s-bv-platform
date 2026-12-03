@@ -1,0 +1,28 @@
+#!/usr/bin/env python3
+"""Step 9: Shannon diversity (natural log) and a two-sided BV/no-BV test."""
+import argparse
+from skbio.diversity.alpha import shannon
+from statistics_io import count_matrix, write_diversity, write_test, mann_whitney
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('rarefied_counts')
+    parser.add_argument('samplesheet')
+    parser.add_argument('diversity_out')
+    parser.add_argument('tests_out')
+    parser.add_argument('--depth', type=int, default=10000)
+    args = parser.parse_args()
+    if args.depth < 1:
+        parser.error('--depth must be positive')
+    try:
+        _, meta, matrix = count_matrix(args.rarefied_counts, args.samplesheet, args.depth)
+        values = matrix.apply(lambda row: shannon(row.to_numpy(), base=None), axis=1)
+        statistic, pvalue = mann_whitney(values[meta.loc[matrix.index, 'group'].eq('bv')],
+                              values[meta.loc[matrix.index, 'group'].eq('no_bv')])
+        write_diversity(args.diversity_out, meta, matrix, shannon=values)
+        write_test(args.tests_out, 'shannon_mannwhitney', statistic, pvalue)
+    except ValueError as error:
+        parser.error(str(error))
+
+if __name__ == '__main__':
+    main()
