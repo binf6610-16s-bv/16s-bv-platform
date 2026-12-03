@@ -6,6 +6,7 @@
 Only swabs are rarefied (groups bv, no_bv and bv_unknown); the mocks and the blanks are not.
 Each swab keeps exactly `depth` reads (10,000 by default), drawn without replacement.
 A swab with fewer assigned reads than `depth` is left out and listed, for the results page.
+The swabs are taken from the samplesheet, so a swab with no assigned reads at all is listed too.
 
 genus_counts_rarefied.tsv  sample_id, genus, reads
 rarefaction_excluded.tsv   sample_id, group, assigned_reads
@@ -22,7 +23,7 @@ def main(counts_in, samplesheet, rarefied_out, excluded_out, depth="10000", seed
     depth, rng = int(depth), np.random.default_rng(int(seed))
     counts = pd.read_csv(counts_in, sep="\t", dtype={"sample_id": str, "genus": str})
     groups = pd.read_csv(samplesheet, dtype=str).set_index("sample_id")["group"]
-    swabs = sorted(s for s in counts["sample_id"].unique() if groups.get(s) in SWABS)
+    swabs = sorted(s for s, g in groups.items() if g in SWABS)
 
     kept, excluded = [], []
     for sample in swabs:
