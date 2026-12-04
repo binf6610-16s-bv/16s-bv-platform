@@ -20,10 +20,10 @@ venv/
 **/*.fq
 **/*.fq.gz
 
-# Reference data
-ref/
-data/
-smoke/
+# External reference and sequencing data
+/ref/
+/data/
+/smoke/
 
 # Generated outputs
 results/
@@ -37,3 +37,6 @@ outputs/
 
 # AWS credentials
 .aws/
+
+# AWS infrastructure files are not needed in the pipeline image
+/aws/
