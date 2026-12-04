@@ -3,11 +3,6 @@ name: AWS Authentication Test
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - aws-batch-integration
-    paths:
-      - '.github/workflows/aws-test.yml'
 
 permissions:
   contents: read
