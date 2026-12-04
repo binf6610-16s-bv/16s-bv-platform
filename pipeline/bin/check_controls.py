@@ -9,8 +9,8 @@ Blanks (group negative_control): every genus they hold; expected_in_mock is left
 Every control also gets one "unassigned" row with its reads that matched no genus, so a control
 whose reads are all unassigned (or that has no reads at all) still appears, with its read count.
 
-mock_expected_genera.txt holds one expected genus per line. A line may give other names for the
-same genus, separated by "|" (for example "Clostridium | Clostridium sensu stricto 1"): a genus
+mock_expected_genera.txt holds one expected genus per line, in SILVA's names. A line may also give
+other names for the same genus, separated by "|", should a reference ever use another name: a genus
 matching any of them counts as that expected genus. The first name is used when the mock lacks it.
 
 controls.tsv  sample_id, genus, reads, expected_in_mock

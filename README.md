@@ -18,3 +18,18 @@ A Dash app with SQLite (`platform/`) registers both pipelines and their versions
 - `platform/`: the Dash app, the SQLite schema, the register scripts
 - `aws/`: job-definition templates
 - `.github/workflows/`: CI and CD
+
+
+### Step 7: count the reads of each genus (count_genera.py)
+    count_genera.py assignments.tsv reference_taxonomy.tsv genus_counts.tsv sample_assigned.tsv
+Reads step 6's assignments.tsv and step 5's reference_taxonomy.tsv. Writes genus_counts.tsv (sample_id, genus, lineage, reads, share) and sample_assigned.tsv (sample_id, reads, assigned). share is a genus's reads divided by all of the sample's reads, unassigned included.
+
+### Step 8: rarefy each swab to 10,000 assigned reads (rarefy.py)
+    rarefy.py genus_counts.tsv samplesheet.csv genus_counts_rarefied.tsv rarefaction_excluded.tsv [depth] [seed]
+Rarefies only the swabs (bv, no_bv, bv_unknown) to 10,000 reads, without replacement, with a fixed seed (6610). Swabs with fewer reads, including swabs with none, are listed in rarefaction_excluded.tsv. Steps 9 and 10 read genus_counts_rarefied.tsv.
+
+### Step 12: check the controls (check_controls.py)
+    check_controls.py genus_counts.tsv sample_assigned.tsv samplesheet.csv pipeline/data/mock_expected_genera.txt controls.tsv
+Compares each mock with the 17 expected genera in SILVA 138.2's names, listing missing genera at 0 reads, and lists each blank's genera. Every control also gets an "unassigned" row. Writes controls.tsv (sample_id, genus, reads, expected_in_mock).
+
+Tests: python3 pipeline/tests/test_step7_count.py, test_step8_rarefy.py, test_step12_controls.py (or scripts/run_tests.sh).
