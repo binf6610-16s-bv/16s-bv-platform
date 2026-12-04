@@ -7,7 +7,6 @@ DATA_DIR="${PIPELINE_DIR}/data"
 
 # Default parameters
 SAMPLESHEET=""
-FASTQ_DIR=""
 REFERENCE=""
 OUTPUT_DIR=""
 THREADS=4
@@ -200,7 +199,27 @@ calculate_shannon() {
 
 # Step 10: Community comparison
 compare_communities() {
-    not_implemented
+    require_nonempty_file "$BIN_DIR/community_diversity.py"
+    require_nonempty_file "$RAREFIED_COUNTS"
+    require_nonempty_file "$SAMPLESHEET"
+    require_nonempty_file "$SHANNON_DIVERSITY"
+    require_nonempty_file "$STATISTICAL_TESTS"
+
+    python3 "$BIN_DIR/community_diversity.py" \
+        "$RAREFIED_COUNTS" \
+        "$SAMPLESHEET" \
+        "$SHANNON_DIVERSITY" \
+        "$STATISTICAL_TESTS" \
+        --depth "$RAREFACTION_DEPTH" \
+        --seed "$SEED" \
+        --permutations 999 \
+        --distances-out "$BRAY_CURTIS_DISTANCES" \
+        --ordination-out "$PCOA_ORDINATION"
+
+    require_nonempty_file "$SHANNON_DIVERSITY"
+    require_nonempty_file "$STATISTICAL_TESTS"
+    require_nonempty_file "$BRAY_CURTIS_DISTANCES"
+    require_nonempty_file "$PCOA_ORDINATION"
 }
 
 # Step 11: Differential genera
@@ -248,7 +267,29 @@ check_controls() {
 
 # Step 13: MultiQC
 run_multiqc() {
-    not_implemented
+    command -v multiqc >/dev/null 2>&1 \
+        || die "MultiQC is not installed"
+
+    [[ -d "$QC_DIR/fastqc" ]] \
+        || die "FastQC output directory not found"
+
+    log "Aggregating quality control reports"
+
+    multiqc \
+        "$QC_DIR" \
+        "$TRIMMED_DIR" \
+        "$MERGED_DIR" \
+        "$LOG_DIR" \
+        --outdir "$MULTIQC_DIR" \
+        --filename multiqc_report.html \
+        --require-logs \
+        --module fastqc \
+        --module cutadapt \
+        --force
+
+    require_nonempty_file "$MULTIQC_REPORT"
+
+    log "MultiQC report: $MULTIQC_REPORT"
 }
 
 # Logging
@@ -278,8 +319,6 @@ require_nonempty_file() {
     }
 }
 
-CURRENT_STEP="Initialization"
-PIPELINE_START=$(date +%s)
 
 handle_error() {
     local exit_code="$1"
@@ -295,7 +334,6 @@ handle_error() {
     exit "$exit_code"
 }
 
-trap 'handle_error "$?" "$LINENO"' ERR
 
 # Parse command-line arguments
 main() {
@@ -307,16 +345,18 @@ main() {
 
     while [[ $# -gt 0 ]]; do
         case "$1" in
-            --samplesheet|--fastq-dir|--reference|--output-dir|--threads)
+            --samplesheet|--reference|--output-dir|--threads|--rarefaction-depth|--seed|--min-prevalence)
                 [[ $# -ge 2 && -n "$2" && "$2" != --* ]] \
                     || die "Missing value for $1"
 
                 case "$1" in
                     --samplesheet) SAMPLESHEET="$2" ;;
-                    --fastq-dir) FASTQ_DIR="$2" ;;
                     --reference) REFERENCE="$2" ;;
                     --output-dir) OUTPUT_DIR="$2" ;;
                     --threads) THREADS="$2" ;;
+                    --rarefaction-depth) RAREFACTION_DEPTH="$2" ;;
+                    --seed) SEED="$2" ;;
+                    --min-prevalence) MIN_PREVALENCE="$2" ;;
                 esac
 
                 shift 2
@@ -334,7 +374,6 @@ main() {
 
     # Validate required arguments
     [[ -n "$SAMPLESHEET" ]] || die "--samplesheet is required"
-    [[ -n "$FASTQ_DIR" ]] || die "--fastq-dir is required"
     [[ -n "$REFERENCE" ]] || die "--reference is required"
     [[ -n "$OUTPUT_DIR" ]] || die "--output-dir is required"
 
@@ -342,18 +381,23 @@ main() {
     [[ -f "$SAMPLESHEET" && -r "$SAMPLESHEET" && -s "$SAMPLESHEET" ]] \
         || die "Invalid samplesheet: $SAMPLESHEET"
 
-    [[ -d "$FASTQ_DIR" && -r "$FASTQ_DIR" ]] \
-        || die "Invalid FASTQ directory: $FASTQ_DIR"
-
     [[ -f "$REFERENCE" && -r "$REFERENCE" && -s "$REFERENCE" ]] \
         || die "Invalid reference file: $REFERENCE"
 
     [[ "$THREADS" =~ ^[1-9][0-9]*$ ]] \
         || die "Threads must be a positive integer"
 
+    [[ "$RAREFACTION_DEPTH" =~ ^[1-9][0-9]*$ ]] \
+        || die "--rarefaction-depth must be a positive integer"
+
+    [[ "$SEED" =~ ^[0-9]+$ ]] \
+        || die "--seed must be a nonnegative integer"
+
+    [[ "$MIN_PREVALENCE" =~ ^(0([.][0-9]+)?|1([.]0+)?)$ ]] \
+        || die "--min-prevalence must be a number between 0 and 1"
+
     # Resolve absolute input paths
     SAMPLESHEET="$(realpath "$SAMPLESHEET")"
-    FASTQ_DIR="$(realpath "$FASTQ_DIR")"
     REFERENCE="$(realpath "$REFERENCE")"
 
     # Create output directory
@@ -364,11 +408,11 @@ main() {
     QC_DIR="${OUTPUT_DIR}/qc"
     TRIMMED_DIR="${OUTPUT_DIR}/trimmed"
     MERGED_DIR="${OUTPUT_DIR}/merged"
-    FILTERED_DIR="${OUTPUT_DIR}/filtered"
     REF_DIR="${OUTPUT_DIR}/reference"
     ANALYSIS_DIR="${OUTPUT_DIR}/analysis"
     LOG_DIR="${OUTPUT_DIR}/logs"
     MULTIQC_DIR="${OUTPUT_DIR}/multiqc"
+    MULTIQC_REPORT="${MULTIQC_DIR}/multiqc_report.html"
 
     # Step 5: Reference building outputs
     REFERENCE_FASTA="${REF_DIR}/reference.fasta"
@@ -382,15 +426,16 @@ main() {
     SAMPLE_ASSIGNED="${ANALYSIS_DIR}/sample_assigned.tsv"
 
     # Step 8: Rarefaction outputs
-    RAREFIED_COUNTS="${ANALYSIS_DIR}/rarefied_counts.tsv"
-    EXCLUDED_SAMPLES="${ANALYSIS_DIR}/excluded_samples.tsv"
+    RAREFIED_COUNTS="${ANALYSIS_DIR}/genus_counts_rarefied.tsv"
+    EXCLUDED_SAMPLES="${ANALYSIS_DIR}/rarefaction_excluded.tsv"
 
     # Step 9: Shannon diversity outputs
-    SHANNON_DIVERSITY="${ANALYSIS_DIR}/shannon_diversity.tsv"
-    STATISTICAL_TESTS="${ANALYSIS_DIR}/statistical_tests.tsv"
+    SHANNON_DIVERSITY="${ANALYSIS_DIR}/diversity.tsv"
+    STATISTICAL_TESTS="${ANALYSIS_DIR}/tests.tsv"
 
     # Step 10: Community comparison outputs
-    # TODO: Confirm output filenames and interface after merge
+    BRAY_CURTIS_DISTANCES="${ANALYSIS_DIR}/bray_curtis_distances.tsv"
+    PCOA_ORDINATION="${ANALYSIS_DIR}/pcoa_ordination.tsv"
 
     # Step 11: Differential genera outputs
     DIFFERENTIAL_GENERA="${ANALYSIS_DIR}/differential_genera.tsv"
@@ -410,7 +455,6 @@ main() {
         "$QC_DIR" \
         "$TRIMMED_DIR" \
         "$MERGED_DIR" \
-        "$FILTERED_DIR" \
         "$REF_DIR" \
         "$ANALYSIS_DIR" \
         "$LOG_DIR" \
@@ -425,13 +469,16 @@ main() {
     echo "========================================"
 
     log "Samplesheet: $SAMPLESHEET"
-    log "FASTQ directory: $FASTQ_DIR"
     log "Reference: $REFERENCE"
     log "Output directory: $OUTPUT_DIR"
     log "Threads: $THREADS"
     log "Rarefaction depth: $RAREFACTION_DEPTH"
     log "Random seed: $SEED"
     log "Minimum genus prevalence: $MIN_PREVALENCE"
+    log "Threads: $THREADS"
+    log "Rarefaction depth: $RAREFACTION_DEPTH"
+    log "Random seed: $SEED"
+    log "Minimum prevalence: $MIN_PREVALENCE"
 
     log "PASS: Initial input validation"
     log "PASS: Output directories created"
