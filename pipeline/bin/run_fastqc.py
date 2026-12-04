@@ -6,16 +6,16 @@
 outdir/  one <file>_fastqc.html and <file>_fastqc.zip for each FASTQ (MultiQC, step 13, reads the zips)
 """
 import os
-import subprocess
 import sys
 
 from samplesheet import read_samplesheet
+from tools import run_tool
 
 
 def main(samplesheet, outdir, threads="2"):
     files = [r[c] for r in read_samplesheet(samplesheet) for c in ("fastq_1", "fastq_2")]
     os.makedirs(outdir, exist_ok=True)
-    subprocess.run(["fastqc", "--quiet", "--threads", str(threads), "--outdir", outdir, *files], check=True)
+    run_tool("run_fastqc", ["fastqc", "--quiet", "--threads", str(threads), "--outdir", outdir, *files])
     missing = [f for f in files
                if not os.path.isfile(os.path.join(outdir, os.path.basename(f).replace(".fastq.gz", "") + "_fastqc.html"))]
     if missing:

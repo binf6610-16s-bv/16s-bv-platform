@@ -54,11 +54,19 @@ assert len([f for f in os.listdir(os.path.join(d, "fastqc")) if f.endswith(".htm
 run("trim_primers.py", ss, os.path.join(d, "trimmed"), os.path.join(d, "trim_counts.tsv"), "1")
 trim = dict(l.split("\t")[0:3:2] for l in open(os.path.join(d, "trim_counts.tsv")).read().split("\n")[1:] if l)
 assert trim == {"a": "20", "b": "0"}, trim
+assert all(os.path.getsize(os.path.join(d, "trimmed", f"{s}.cutadapt.log")) > 0 for s in "ab")  # for MultiQC
 
 run("merge_pairs.py", ss, os.path.join(d, "trimmed"), os.path.join(d, "merged"), os.path.join(d, "merge_counts.tsv"), "1")
 merged = dict(l.split("\t") for l in open(os.path.join(d, "merge_counts.tsv")).read().split("\n")[1:] if l)
 assert merged == {"a": "20", "b": "0"}, merged
-headers = [l for l in open(os.path.join(d, "merged", "merged.fasta")) if l.startswith(">")]
+headers = [l for l in open(os.path.join(d, "merged", "a.fasta")) if l.startswith(">")]
 assert len(headers) == 20 and all(h.startswith(">a.") for h in headers), headers[:3]
+assert not os.path.exists(os.path.join(d, "merged", "merged.fasta"))   # step 6 takes the per-sample files
 
-print("steps 2-4 ok: 4 FastQC reports; a pair missing a primer is dropped; pairs merge; reads named by sample")
+# a failing tool's error reaches stderr: give vsearch a file that does not exist
+r = subprocess.run([sys.executable, os.path.join(BIN, "merge_pairs.py"), ss, os.path.join(d, "nowhere"),
+                    os.path.join(d, "merged2"), os.path.join(d, "mc2.tsv"), "1"], capture_output=True, text=True)
+assert r.returncode == 1 and "vsearch failed" in r.stderr and len(r.stderr.splitlines()) > 1, r.stderr
+
+print("steps 2-4 ok: 4 FastQC reports; a pair missing a primer is dropped; cutadapt text reports kept; "
+      "pairs merge into per-sample FASTA named by sample; a failing tool's error is shown")
