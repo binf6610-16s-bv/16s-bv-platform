@@ -1,0 +1,45 @@
+
+name: Pipeline CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  pipeline-ci:
+    name: Build and Test Pipeline
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build Docker image
+        run: |
+          docker build \
+            --platform linux/amd64 \
+            --progress=plain \
+            -t 16s-bv-pipeline:ci .
+
+      - name: Verify pipeline environment
+        run: |
+          docker run --rm 16s-bv-pipeline:ci bash -c '
+            set -euo pipefail
+            python3 --version
+            fastqc --version
+            cutadapt --version
+            vsearch --version
+            multiqc --version
+            aws --version
+          '
+
+      - name: Run component tests
+        run: |
+          docker run --rm 16s-bv-pipeline:ci \
+            bash scripts/run_tests.sh
