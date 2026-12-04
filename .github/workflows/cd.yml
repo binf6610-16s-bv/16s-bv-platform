@@ -1,0 +1,320 @@
+
+name: Pipeline CD
+
+on:
+  push:
+    tags:
+      - 'v[0-9]*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pipeline-cd-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  pipeline-cd:
+    name: Build, Publish and Deploy Pipeline
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      S3_BUCKET: ${{ vars.S3_BUCKET }}
+      ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
+      BATCH_JOB_QUEUE: ${{ vars.BATCH_JOB_QUEUE }}
+      BATCH_JOB_DEFINITION: ${{ vars.BATCH_JOB_DEFINITION }}
+      BATCH_EXECUTION_ROLE_NAME: ${{ vars.BATCH_EXECUTION_ROLE_NAME }}
+      BATCH_JOB_ROLE_NAME: ${{ vars.BATCH_JOB_ROLE_NAME }}
+      SMOKE_REFERENCE_KEY: ${{ vars.SMOKE_REFERENCE_KEY }}
+      RELEASE_TAG: ${{ github.ref_name }}
+      GIT_COMMIT_SHA: ${{ github.sha }}
+      POLL_INTERVAL: "30"
+      MAX_WAIT_SECONDS: "5400"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate release configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          : "${AWS_REGION:?AWS_REGION is required}"
+          : "${S3_BUCKET:?S3_BUCKET is required}"
+          : "${ECR_REPOSITORY:?ECR_REPOSITORY is required}"
+          : "${BATCH_JOB_QUEUE:?BATCH_JOB_QUEUE is required}"
+          : "${BATCH_JOB_DEFINITION:?BATCH_JOB_DEFINITION is required}"
+          : "${BATCH_EXECUTION_ROLE_NAME:?Execution role name is required}"
+          : "${BATCH_JOB_ROLE_NAME:?Job role name is required}"
+          : "${SMOKE_REFERENCE_KEY:?SMOKE_REFERENCE_KEY is required}"
+          : "${RELEASE_TAG:?RELEASE_TAG is required}"
+
+          if [[ ! "$RELEASE_TAG" =~ ^v[A-Za-z0-9_.-]+$ ]]; then
+            echo "ERROR: Invalid release tag"
+            exit 1
+          fi
+
+          if (( ${#RELEASE_TAG} > 128 )); then
+            echo "ERROR: Release tag exceeds Docker tag length limit"
+            exit 1
+          fi
+
+          if [[ "$SMOKE_REFERENCE_KEY" != input/* ||
+                "$SMOKE_REFERENCE_KEY" == */ ]]; then
+            echo "ERROR: Invalid smoke reference key"
+            exit 1
+          fi
+
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "ERROR: Release must reference a commit on main"
+            exit 1
+          fi
+
+          echo "Release: $RELEASE_TAG"
+          echo "PASS: Release configuration validated"
+
+      - name: Validate required deployment files
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          required_files=(
+            "Dockerfile"
+            "pipeline/env.yml"
+            "pipeline/run_pipeline.sh"
+            "scripts/run_tests.sh"
+            "scripts/run_batch.sh"
+            "scripts/render_job_definition.py"
+            "scripts/deploy_batch.sh"
+            "aws/job-definition.json"
+          )
+
+          for file in "${required_files[@]}"; do
+            if [[ ! -s "$file" ]]; then
+              echo "ERROR: Missing or empty file: $file"
+              exit 1
+            fi
+
+            echo "PASS: $file"
+          done
+
+          bash -n pipeline/run_pipeline.sh
+          bash -n scripts/run_batch.sh
+          bash -n scripts/deploy_batch.sh
+
+          python3 -m json.tool \
+            aws/job-definition.json > /dev/null
+
+          echo "PASS: Deployment files validated"
+
+      - name: Build scientific Docker image
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          docker build \
+            --platform linux/amd64 \
+            --progress=plain \
+            -t "16s-bv-pipeline:${RELEASE_TAG}" .
+
+          echo "PASS: Scientific Docker image built"
+
+      - name: Run component tests
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          docker run --rm \
+            "16s-bv-pipeline:${RELEASE_TAG}" \
+            bash scripts/run_tests.sh
+
+          echo "PASS: Component tests completed"
+
+      - name: Verify pipeline entry points
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          docker run --rm \
+            "16s-bv-pipeline:${RELEASE_TAG}" \
+            bash -c '
+              set -euo pipefail
+
+              test -s /app/pipeline/run_pipeline.sh
+              test -s /app/scripts/run_batch.sh
+
+              bash -n /app/pipeline/run_pipeline.sh
+              bash -n /app/scripts/run_batch.sh
+
+              aws --version
+            '
+
+          echo "PASS: Pipeline entry points validated"
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ vars.AWS_REGION }}
+          mask-aws-account-id: true
+
+      - name: Configure AWS deployment details
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          ACCOUNT_ID=$(aws sts get-caller-identity \
+            --query Account \
+            --output text)
+
+          echo "::add-mask::$ACCOUNT_ID"
+
+          if [[ ! "$ACCOUNT_ID" =~ ^[0-9]{12}$ ]]; then
+            echo "ERROR: Invalid AWS account ID"
+            exit 1
+          fi
+
+          ECR_REGISTRY="${ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com"
+
+          ECR_IMAGE_URI="${ECR_REGISTRY}/${ECR_REPOSITORY}:${RELEASE_TAG}"
+
+          EXECUTION_ROLE_ARN="arn:aws:iam::${ACCOUNT_ID}:role/${BATCH_EXECUTION_ROLE_NAME}"
+
+          JOB_ROLE_ARN="arn:aws:iam::${ACCOUNT_ID}:role/${BATCH_JOB_ROLE_NAME}"
+
+          echo "::add-mask::$ECR_REGISTRY"
+          echo "::add-mask::$ECR_IMAGE_URI"
+          echo "::add-mask::$EXECUTION_ROLE_ARN"
+          echo "::add-mask::$JOB_ROLE_ARN"
+
+          {
+            echo "ECR_REGISTRY=$ECR_REGISTRY"
+            echo "ECR_IMAGE_URI=$ECR_IMAGE_URI"
+            echo "EXECUTION_ROLE_ARN=$EXECUTION_ROLE_ARN"
+            echo "JOB_ROLE_ARN=$JOB_ROLE_ARN"
+          } >> "$GITHUB_ENV"
+
+          echo "PASS: AWS deployment details configured"
+
+      - name: Verify Batch job queue
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          QUEUE_STATUS=$(aws batch describe-job-queues \
+            --job-queues "$BATCH_JOB_QUEUE" \
+            --query 'jobQueues[0].status' \
+            --output text)
+
+          QUEUE_STATE=$(aws batch describe-job-queues \
+            --job-queues "$BATCH_JOB_QUEUE" \
+            --query 'jobQueues[0].state' \
+            --output text)
+
+          if [[ "$QUEUE_STATUS" != "VALID" ||
+                "$QUEUE_STATE" != "ENABLED" ]]; then
+            echo "ERROR: Batch job queue is not ready"
+            exit 1
+          fi
+
+          echo "PASS: Batch job queue is ENABLED and VALID"
+
+      - name: Log in to Amazon ECR
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          aws ecr get-login-password \
+            --region "$AWS_REGION" \
+            | docker login \
+                --username AWS \
+                --password-stdin "$ECR_REGISTRY"
+
+          echo "PASS: Docker authenticated with ECR"
+
+      - name: Tag release image
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          docker tag \
+            "16s-bv-pipeline:${RELEASE_TAG}" \
+            "$ECR_IMAGE_URI"
+
+          echo "PASS: Docker image tagged"
+
+      - name: Publish release image to ECR
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          docker push "$ECR_IMAGE_URI"
+
+          echo "PASS: Release image published"
+
+      - name: Verify published release image
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          IMAGE_DIGEST=$(aws ecr describe-images \
+            --repository-name "$ECR_REPOSITORY" \
+            --image-ids imageTag="$RELEASE_TAG" \
+            --query 'imageDetails[0].imageDigest' \
+            --output text)
+
+          if [[ ! "$IMAGE_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+            echo "ERROR: Unable to verify release image"
+            exit 1
+          fi
+
+          echo "IMAGE_DIGEST=$IMAGE_DIGEST" >> "$GITHUB_ENV"
+
+          echo "Release: $RELEASE_TAG"
+          echo "Image digest: $IMAGE_DIGEST"
+          echo "PASS: Release image verified"
+
+      - name: Deploy and execute AWS Batch smoke test
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          bash scripts/deploy_batch.sh
+
+      - name: Write deployment summary
+        if: always()
+        shell: bash
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          {
+            echo "## 16S-BV Pipeline Deployment"
+            echo ""
+            echo "| Property | Value |"
+            echo "|---|---|"
+            echo "| Release | ${RELEASE_TAG} |"
+            echo "| Region | ${AWS_REGION} |"
+            echo "| ECR repository | ${ECR_REPOSITORY} |"
+            echo "| Image digest | ${IMAGE_DIGEST:-Not available} |"
+            echo "| Batch queue | ${BATCH_JOB_QUEUE} |"
+            echo "| Deployment status | ${JOB_STATUS} |"
+            echo ""
+            echo "### Expected results location"
+            echo ""
+            echo "s3://${S3_BUCKET}/results/smoke/${RELEASE_TAG}/"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Log out of Amazon ECR
+        if: always()
+        shell: bash
+        run: |
+          if [[ -n "${ECR_REGISTRY:-}" ]]; then
+            docker logout "$ECR_REGISTRY"
+          fi
