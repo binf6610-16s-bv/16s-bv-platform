@@ -43,7 +43,9 @@ COPY pipeline/ /app/pipeline/
 COPY scripts/ /app/scripts/
 
 # Ensure the component test runner is executable
-RUN chmod +x /app/scripts/run_tests.sh
+RUN chmod +x \
+    /app/scripts/run_tests.sh \
+    /app/scripts/run_batch.sh
 
 # Default command until the pipeline entry point is available
 CMD ["/bin/bash"]

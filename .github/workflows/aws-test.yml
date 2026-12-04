@@ -1,23 +1,22 @@
+
 name: AWS Authentication Test
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - devops-infrastructure
-    paths:
-      - '.github/workflows/aws-test.yml'
 
 permissions:
   contents: read
 
 jobs:
   aws-authentication:
-    name: Verify AWS Connection
+    name: Verify AWS Infrastructure
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 30
 
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
@@ -46,9 +45,13 @@ jobs:
 
       - name: Verify ECR access
         shell: bash
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
         run: |
+          set -euo pipefail
+
           aws ecr get-login-password \
-            --region "${{ vars.AWS_REGION }}" > /dev/null
+            --region "$AWS_REGION" > /dev/null
 
           echo "PASS: ECR authentication successful"
 
@@ -75,3 +78,107 @@ jobs:
           fi
 
           echo "PASS: Batch job queue is ENABLED and VALID"
+
+      - name: Configure ECR image details
+        shell: bash
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
+        run: |
+          set -euo pipefail
+
+          ECR_REGISTRY="${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com"
+
+          IMAGE_TAG="infrastructure-test-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+
+          ECR_IMAGE_URI="${ECR_REGISTRY}/${ECR_REPOSITORY}:${IMAGE_TAG}"
+
+          echo "::add-mask::$ECR_REGISTRY"
+          echo "::add-mask::$ECR_IMAGE_URI"
+
+          echo "ECR_REGISTRY=$ECR_REGISTRY" >> "$GITHUB_ENV"
+          echo "IMAGE_TAG=$IMAGE_TAG" >> "$GITHUB_ENV"
+          echo "ECR_IMAGE_URI=$ECR_IMAGE_URI" >> "$GITHUB_ENV"
+
+          echo "ECR repository: $ECR_REPOSITORY"
+          echo "Image tag: $IMAGE_TAG"
+          echo "PASS: ECR image configuration"
+
+      - name: Log in to Amazon ECR
+        shell: bash
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+        run: |
+          set -euo pipefail
+
+          aws ecr get-login-password \
+            --region "$AWS_REGION" \
+            | docker login \
+                --username AWS \
+                --password-stdin "$ECR_REGISTRY"
+
+          echo "PASS: Docker authenticated with ECR"
+
+      - name: Build scientific Docker image
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          docker build \
+            --platform linux/amd64 \
+            --progress=plain \
+            -t "$ECR_IMAGE_URI" .
+
+          echo "PASS: Scientific Docker image built"
+
+      - name: Validate image before publishing
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          docker run --rm "$ECR_IMAGE_URI" \
+            bash scripts/run_tests.sh
+
+          echo "PASS: Image component tests"
+
+      - name: Push Docker image to ECR
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          docker push "$ECR_IMAGE_URI"
+
+          echo "PASS: Docker image pushed to ECR"
+
+      - name: Verify published ECR image
+        shell: bash
+        env:
+          ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
+        run: |
+          set -euo pipefail
+
+          IMAGE_DIGEST=$(aws ecr describe-images \
+            --repository-name "$ECR_REPOSITORY" \
+            --image-ids imageTag="$IMAGE_TAG" \
+            --query 'imageDetails[0].imageDigest' \
+            --output text)
+
+          if [[ ! "$IMAGE_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+            echo "ERROR: Unable to verify published image"
+            exit 1
+          fi
+
+          echo "Image tag: $IMAGE_TAG"
+          echo "Image digest: $IMAGE_DIGEST"
+
+          echo "========================================"
+          echo "ECR IMAGE PUBLICATION SUCCESSFUL"
+          echo "========================================"
+
+      - name: Log out of Amazon ECR
+        if: always()
+        shell: bash
+        run: |
+          if [[ -n "${ECR_REGISTRY:-}" ]]; then
+            docker logout "$ECR_REGISTRY"
+          fi
