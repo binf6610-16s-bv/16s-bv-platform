@@ -15,8 +15,8 @@ PLACEHOLDERS = (
     "AWS_REGION",
     "RELEASE_TAG",
     "SMOKE_REFERENCE_KEY",
+    "GIT_COMMIT_SHA",
 )
-
 
 def get_replacements():
     replacements = {}

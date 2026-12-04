@@ -75,6 +75,14 @@
         {
             "name": "MIN_PREVALENCE",
             "value": "0.1"
+        },
+        {
+            "name": "PIPELINE_VERSION",
+            "value": "RELEASE_TAG"
+        },
+        {
+            "name": "PIPELINE_COMMIT",
+            "value": "GIT_COMMIT_SHA"
         }
     ],
         "logConfiguration": {

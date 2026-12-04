@@ -62,6 +62,7 @@ validate_configuration() {
     : "${SMOKE_REFERENCE_KEY:?SMOKE_REFERENCE_KEY is required}"
     : "${BATCH_JOB_QUEUE:?BATCH_JOB_QUEUE is required}"
     : "${BATCH_JOB_DEFINITION:?BATCH_JOB_DEFINITION is required}"
+    : "${GIT_COMMIT_SHA:?GIT_COMMIT_SHA is required}"
 
     command -v aws >/dev/null 2>&1 \
         || die "AWS CLI is not installed"
@@ -89,6 +90,9 @@ validate_configuration() {
 
     [[ "$RELEASE_TAG" =~ ^v[A-Za-z0-9_.-]*$ ]] \
         || die "Invalid release tag"
+
+    [[ "$GIT_COMMIT_SHA" =~ ^[a-f0-9]{40}$ ]] \
+        || die "Invalid Git commit SHA"
 
     log "PASS: Deployment configuration validated"
 }

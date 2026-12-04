@@ -29,6 +29,7 @@ jobs:
       BATCH_JOB_ROLE_NAME: ${{ vars.BATCH_JOB_ROLE_NAME }}
       SMOKE_REFERENCE_KEY: ${{ vars.SMOKE_REFERENCE_KEY }}
       RELEASE_TAG: ${{ github.ref_name }}
+      GIT_COMMIT_SHA: ${{ github.sha }}
       POLL_INTERVAL: "30"
       MAX_WAIT_SECONDS: "5400"
 

@@ -283,6 +283,8 @@ write_success_marker() {
 
     {
         echo "status=SUCCEEDED"
+        echo "pipeline_version=$PIPELINE_VERSION"
+        echo "pipeline_commit=$PIPELINE_COMMIT"
         echo "job_id=${AWS_BATCH_JOB_ID:-local}"
         echo "completed_at=$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
         echo "threads=$THREADS"
@@ -311,10 +313,11 @@ main() {
     : "${S3_BUCKET:?S3_BUCKET is required}"
     : "${S3_INPUT_PREFIX:?S3_INPUT_PREFIX is required}"
     : "${S3_OUTPUT_PREFIX:?S3_OUTPUT_PREFIX is required}"
-    : "${S3_BUCKET:?S3_BUCKET is required}"
-    : "${S3_INPUT_PREFIX:?S3_INPUT_PREFIX is required}"
-    : "${S3_OUTPUT_PREFIX:?S3_OUTPUT_PREFIX is required}"
     : "${S3_REFERENCE_KEY:?S3_REFERENCE_KEY is required}"
+
+    # Required pipeline version information
+    : "${PIPELINE_VERSION:?PIPELINE_VERSION is required}"
+    : "${PIPELINE_COMMIT:?PIPELINE_COMMIT is required}"
 
     # Verify required tools
     command -v aws >/dev/null 2>&1 \
@@ -339,6 +342,8 @@ main() {
     log "Input prefix: $S3_INPUT_PREFIX"
     log "Output prefix: $S3_OUTPUT_PREFIX"
     log "Batch job ID: ${AWS_BATCH_JOB_ID:-local}"
+    log "Pipeline version: $PIPELINE_VERSION"
+    log "Pipeline commit: $PIPELINE_COMMIT"
     log "Threads: $THREADS"
     log "Rarefaction depth: $RAREFACTION_DEPTH"
     log "Random seed: $SEED"
@@ -350,6 +355,14 @@ main() {
     # Prepare execution environment
     create_working_directories
     configure_result_location
+
+    # Record pipeline version information
+    mkdir -p "$OUTPUT_DIR/logs"
+
+    printf 'pipeline_version=%s\npipeline_commit=%s\n' \
+        "$PIPELINE_VERSION" \
+        "$PIPELINE_COMMIT" \
+        > "$OUTPUT_DIR/logs/run_metadata.txt"
 
     # Retrieve scientific inputs
     download_inputs
