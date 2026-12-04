@@ -62,31 +62,110 @@ run_step() {
     log "Duration: $((end_time - start_time)) seconds"
 }
 
-# Temporary placeholder handler
-not_implemented() {
-    log "NOT IMPLEMENTED: $CURRENT_STEP"
-    return 1
-}
 
 # Step 1: Validate samplesheet
 validate_samplesheet() {
-    log "Simulated samplesheet validation"
-    return 0
+    log "Validating samplesheet"
+
+    require_nonempty_file "$SAMPLESHEET"
+    require_nonempty_file "$BIN_DIR/check_samplesheet.py"
+
+    python3 "$BIN_DIR/check_samplesheet.py" \
+        "$SAMPLESHEET"
+
+    log "PASS: Samplesheet validation completed"
 }
 # Step 2: FastQC
 run_fastqc() {
-    log "Simulated FastQC execution"
-    return 0
+    log "Running FastQC quality assessment"
+
+    require_nonempty_file "$SAMPLESHEET"
+    require_nonempty_file "$BIN_DIR/run_fastqc.py"
+
+    python3 "$BIN_DIR/run_fastqc.py" \
+        "$SAMPLESHEET" \
+        "$QC_DIR/fastqc" \
+        "$THREADS"
+
+    log "FastQC reports: $QC_DIR/fastqc"
 }
 
 # Step 3: Cutadapt primer trimming
 trim_primers() {
-    not_implemented
+    log "Trimming primers and filtering reads"
+
+    require_nonempty_file "$SAMPLESHEET"
+    require_nonempty_file "$BIN_DIR/trim_primers.py"
+
+    python3 "$BIN_DIR/trim_primers.py" \
+        "$SAMPLESHEET" \
+        "$TRIMMED_DIR" \
+        "$TRIM_COUNTS" \
+        "$THREADS"
+
+    require_nonempty_file "$TRIM_COUNTS"
+
+    log "Trimmed reads: $TRIMMED_DIR"
+    log "Trimming statistics: $TRIM_COUNTS"
 }
 
 # Step 4: VSEARCH merging and filtering
 merge_and_filter_reads() {
-    not_implemented
+    log "Merging paired reads and applying quality filters"
+
+    require_nonempty_file "$SAMPLESHEET"
+    require_nonempty_file "$TRIM_COUNTS"
+    require_nonempty_file "$BIN_DIR/merge_pairs.py"
+
+    python3 "$BIN_DIR/merge_pairs.py" \
+        "$SAMPLESHEET" \
+        "$TRIMMED_DIR" \
+        "$MERGED_DIR" \
+        "$MERGE_COUNTS" \
+        "$THREADS"
+
+
+    require_nonempty_file "$MERGE_COUNTS"
+
+    log "Merged reads: $MERGED_DIR"
+    log "Merging statistics: $MERGE_COUNTS"
+
+    prepare_assignment_inputs
+}
+
+# Prepare merged sample inputs for genus assignment
+prepare_assignment_inputs() {
+    log "Preparing inputs for genus assignment"
+
+    local sample_ids
+    local sample_id
+    local merged_file
+
+    ASSIGNMENT_INPUTS=()
+
+    sample_ids=$(python3 - "$SAMPLESHEET" <<'PY'
+import csv
+import sys
+
+with open(sys.argv[1], newline="", encoding="utf-8-sig") as file:
+    for row in csv.DictReader(file):
+        print(row["sample_id"])
+PY
+    )
+
+    [[ -n "$sample_ids" ]] \
+        || die "No samples found in samplesheet"
+
+    while IFS= read -r sample_id; do
+        merged_file="${MERGED_DIR}/${sample_id}.fasta"
+
+        require_file "$merged_file"
+
+        ASSIGNMENT_INPUTS+=("${sample_id}=${merged_file}")
+
+    done <<< "$sample_ids"
+
+    log "Prepared ${#ASSIGNMENT_INPUTS[@]} samples for genus assignment"
 }
 
 # Step 5: Build SILVA reference
@@ -150,6 +229,20 @@ count_genera() {
 
     log "Genus counts: $GENUS_COUNTS"
     log "Sample assignment summary: $SAMPLE_ASSIGNED"
+
+    # Generate per-sample QC summary
+    log "Generating per-sample QC summary"
+
+    python3 "$BIN_DIR/build_sample_qc.py" \
+        "$SAMPLESHEET" \
+        "$ANALYSIS_DIR/trim_counts.tsv" \
+        "$ANALYSIS_DIR/merge_counts.tsv" \
+        "$SAMPLE_ASSIGNED" \
+        "$ANALYSIS_DIR/sample_qc.tsv"
+
+    require_nonempty_file "$ANALYSIS_DIR/sample_qc.tsv"
+
+    log "Sample QC summary: $ANALYSIS_DIR/sample_qc.tsv"
 }
 
 # Step 8: Rarefaction
@@ -414,6 +507,13 @@ main() {
     MULTIQC_DIR="${OUTPUT_DIR}/multiqc"
     MULTIQC_REPORT="${MULTIQC_DIR}/multiqc_report.html"
 
+
+    # Step 3: Primer trimming outputs
+    TRIM_COUNTS="${ANALYSIS_DIR}/trim_counts.tsv"
+
+    # Step 4: Merging and filtering outputs
+    MERGE_COUNTS="${ANALYSIS_DIR}/merge_counts.tsv"
+
     # Step 5: Reference building outputs
     REFERENCE_FASTA="${REF_DIR}/reference.fasta"
     REFERENCE_TAXONOMY="${REF_DIR}/reference_taxonomy.tsv"
@@ -424,6 +524,7 @@ main() {
     # Step 7: Genus counting outputs
     GENUS_COUNTS="${ANALYSIS_DIR}/genus_counts.tsv"
     SAMPLE_ASSIGNED="${ANALYSIS_DIR}/sample_assigned.tsv"
+    SAMPLE_QC="${ANALYSIS_DIR}/sample_qc.tsv"
 
     # Step 8: Rarefaction outputs
     RAREFIED_COUNTS="${ANALYSIS_DIR}/genus_counts_rarefied.tsv"
