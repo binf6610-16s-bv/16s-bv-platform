@@ -1,0 +1,39 @@
+# Git metadata
+.git
+.github
+
+# Python cache
+**/__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+
+# Local environments
+.venv/
+venv/
+.env
+.env.*
+
+# Sequencing data
+**/*.fastq
+**/*.fastq.gz
+**/*.fq
+**/*.fq.gz
+
+# Reference data
+ref/
+data/
+smoke/
+
+# Generated outputs
+results/
+logs/
+output/
+outputs/
+
+# Local editor configuration
+.vscode/
+.idea/
+
+# AWS credentials
+.aws/

@@ -1,0 +1,22 @@
+# The 20 strains of BEI HM-782D and HM-783D, as the 17 genera SILVA 138.2 files them under
+# (request, section 3 step 12, and section 6). Checked against the full SILVA 138.2 file on Explorer:
+# each strain's records name exactly these genera. Four have new names in SILVA: Actinomyces
+# odontolyticus is under Schaalia, Propionibacterium acnes under Cutibacterium, Rhodobacter
+# sphaeroides under Cereibacter, and Escherichia coli under Escherichia-Shigella.
+Acinetobacter
+Bacillus
+Bacteroides
+Cereibacter
+Clostridium
+Cutibacterium
+Deinococcus
+Enterococcus
+Escherichia-Shigella
+Helicobacter
+Lactobacillus
+Listeria
+Neisseria
+Pseudomonas
+Schaalia
+Staphylococcus
+Streptococcus
