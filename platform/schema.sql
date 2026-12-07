@@ -12,6 +12,29 @@
 --   4. 16S results, one table per output file of the Output Tables page,
 --      loaded from the run's results folder in S3 once the run SUCCEEDS.
 -- Every results row belongs to a run, so deleting a run deletes its results.
+--
+-- How the loader maps a run's analysis/ files in S3 to tables:
+--   sample_qc.tsv                  -> sample_qc
+--   genus_counts.tsv               -> genus_counts
+--   genus_counts_rarefied.tsv      -> genus_counts_rarefied
+--   rarefaction_excluded.tsv       -> rarefaction_excluded (its group column comes from samples)
+--   diversity.tsv                  -> diversity (its group column comes from samples)
+--   pcoa_ordination.tsv            -> pcoa_axes (axis, eigenvalue, proportion_explained)
+--   tests.tsv                      -> tests; blank statistic/p_value become NULL, and when
+--                                     the row has status=skipped its reason goes to tests.note
+--                                     (older files without status/reason leave note NULL)
+--   differential_genera.tsv        -> differential_genera ('inf'/'-inf' read as floats)
+--   controls.tsv                   -> controls (expected_in_mock: yes/no -> 1/0, empty for
+--                                     blanks and 'unassigned' rows -> NULL)
+--   samplesheet.csv                -> samples (sample_id, group -> grp, sample_type)
+--   _SUCCESS                       -> runs (status, finished_at) and run_settings
+--                                     (rarefaction_depth, seed, min_prevalence)
+-- Kept in S3 and not loaded:
+--   sample_assigned.tsv            its reads/assigned counts are already in sample_qc
+--                                  (sample_qc.assigned); the UI reads them from there
+--   assignments.tsv                one row per read, too large to load
+--   bray_curtis_distances.tsv      only PERMANOVA needs it, and the result is in tests
+--   trim_counts.tsv, merge_counts.tsv  already summarised in sample_qc
 
 PRAGMA foreign_keys = ON;
 
@@ -110,7 +133,8 @@ CREATE TABLE samples (
 -- 4. 16S results (Output Tables page) -----------------------------------------
 -- Rows carry (run_id, sample_id) so they must match a sample of the same run.
 
--- sample_qc.tsv, steps 1-7
+-- sample_qc.tsv, steps 1-7. assigned is the same count as sample_assigned.tsv's,
+-- which is why that file is not loaded separately.
 CREATE TABLE sample_qc (
     run_id     INTEGER NOT NULL,
     sample_id  TEXT NOT NULL,
@@ -166,7 +190,7 @@ CREATE TABLE diversity (
     FOREIGN KEY (run_id, sample_id) REFERENCES samples(run_id, sample_id) ON DELETE CASCADE
 );
 
--- pcoa_axes.tsv, step 10: axis labels for the PCoA plot
+-- pcoa_ordination.tsv, step 10: axis labels for the PCoA plot
 CREATE TABLE pcoa_axes (
     run_id               INTEGER NOT NULL REFERENCES runs(run_id) ON DELETE CASCADE,
     axis                 TEXT NOT NULL,
@@ -176,8 +200,9 @@ CREATE TABLE pcoa_axes (
 );
 
 -- tests.tsv, steps 9-10: 'shannon_mannwhitney' and 'permanova'.
--- statistic and p_value stay NULL, with a note, when a deep depth leaves a group
--- with fewer than two swabs and the test cannot run (v1.1.0).
+-- statistic and p_value stay NULL when a deep depth leaves a group with fewer
+-- than two swabs and the test cannot run (v1.1.0): steps 9-10 then write blank
+-- fields with status=skipped and a reason, and the reason goes into note.
 CREATE TABLE tests (
     run_id    INTEGER NOT NULL REFERENCES runs(run_id) ON DELETE CASCADE,
     test      TEXT NOT NULL,
