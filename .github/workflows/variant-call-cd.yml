@@ -45,10 +45,6 @@ jobs:
 
       - name: Build the image and push it to ECR as this version
         run: |
-          # variant-call/aws/Dockerfile copies the AWS CLI from Amazon's public registry. Signed in, that
-          # download counts against the account, not against the GitHub machine's shared address.
-          aws ecr-public get-login-password --region us-east-1 \
-            | docker login --username AWS --password-stdin public.ecr.aws
           aws ecr get-login-password | docker login --username AWS --password-stdin "${IMAGE%%/*}"
           docker build -f variant-call/aws/Dockerfile -t "${IMAGE}" variant-call
           docker push "${IMAGE}"
