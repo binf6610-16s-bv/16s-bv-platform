@@ -9,10 +9,15 @@ PLATFORM = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 sys.path.insert(0, PLATFORM)
 from panels import sample_qc  # noqa: E402
 
+with open(os.path.join(PLATFORM, "schema.sql")) as fh:
+    SCHEMA = fh.read()
+OPEN = []
+
 
 def database(depth="10000"):
     con = sqlite3.connect(":memory:")
-    con.executescript(open(os.path.join(PLATFORM, "schema.sql")).read())
+    con.executescript(SCHEMA)
+    OPEN.append(con)
     con.execute("PRAGMA foreign_keys = ON")
     con.execute("INSERT INTO pipelines VALUES (1, '16s-bv', '16S BV', NULL, '16s-bv-pipeline')")
     con.execute("INSERT INTO pipeline_versions (version_id, pipeline_id, version, git_tag, image_tag, job_definition) "
@@ -32,6 +37,10 @@ def database(depth="10000"):
 
 
 class SampleQcPanel(unittest.TestCase):
+    def tearDown(self):
+        while OPEN:
+            OPEN.pop().close()
+
     def test_one_row_per_sample_swabs_first(self):
         frame = sample_qc.data(database(), 1)
         self.assertEqual(list(frame["sample_id"]), ["s1", "s2", "mock_1", "neg_1"])
