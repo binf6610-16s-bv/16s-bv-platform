@@ -60,6 +60,50 @@ class SeedSmokeRun(unittest.TestCase):
         finally:
             con.close()
 
+    def test_a_failed_seed_leaves_nothing_and_a_corrected_retry_works(self):
+        d = tempfile.mkdtemp()
+        out, sheet = fake_run(d)
+        db = os.path.join(d, "platform.db")
+        wrong = subprocess.run([sys.executable, SCRIPT, db, out, os.path.join(d, "no_such_samplesheet.csv")],
+                               capture_output=True, text=True)
+        self.assertEqual(wrong.returncode, 1)
+        con = sqlite3.connect(db)
+        try:
+            self.assertEqual(con.execute("SELECT COUNT(*) FROM runs").fetchone()[0], 0)     # nothing left behind
+        finally:
+            con.close()
+        right = subprocess.run([sys.executable, SCRIPT, db, out, sheet], capture_output=True, text=True)
+        self.assertEqual(right.returncode, 0, right.stderr)
+        self.assertIn("run_id: 1", right.stdout)
+        con = sqlite3.connect(db)
+        try:
+            self.assertEqual(con.execute("SELECT COUNT(*) FROM runs").fetchone()[0], 1)
+            self.assertEqual(con.execute("SELECT samplesheet_uri, results_loaded FROM runs").fetchone(), (sheet, 1))
+        finally:
+            con.close()
+
+    def test_an_unloaded_run_left_by_an_older_attempt_takes_the_new_paths(self):
+        d = tempfile.mkdtemp()
+        out, sheet = fake_run(d)
+        db = os.path.join(d, "platform.db")
+        con = sqlite3.connect(db)
+        with open(os.path.join(PLATFORM, "schema.sql")) as fh:
+            con.executescript(fh.read())
+        con.execute("INSERT INTO pipelines (name, title, ecr_repository) VALUES ('16s-bv', '16S BV', '16s-bv-pipeline')")
+        con.execute("INSERT INTO pipeline_versions (pipeline_id, version, git_tag, image_tag, job_definition) "
+                    "VALUES (1, '1.0.0', 'v1.0.0', 'v1.0.0', 'x')")
+        con.execute("INSERT INTO runs (version_id, input_uri, samplesheet_uri, output_uri, batch_job_id, status) "
+                    "VALUES (1, '/old/', '/old/samplesheet.csv', '/old/results/', 'job-123', 'SUCCEEDED')")
+        con.commit(); con.close()
+        r = subprocess.run([sys.executable, SCRIPT, db, out, sheet], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        con = sqlite3.connect(db)
+        try:
+            self.assertEqual(con.execute("SELECT run_id, samplesheet_uri, results_loaded FROM runs").fetchall(),
+                             [(1, sheet, 1)])
+        finally:
+            con.close()
+
     def test_a_folder_without_success_is_refused(self):
         d = tempfile.mkdtemp()
         r = subprocess.run([sys.executable, SCRIPT, os.path.join(d, "p.db"), d, os.path.join(d, "x.csv")],

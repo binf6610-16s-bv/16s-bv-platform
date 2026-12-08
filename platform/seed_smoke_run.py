@@ -14,8 +14,8 @@ downloaded copy of the run's results folder:
 
 It builds platform.db from platform/schema.sql if the tables don't exist yet, registers the
 16s-bv pipeline and the run's version (from its _SUCCESS), adds the run as SUCCEEDED, loads it,
-and prints the run ID. Running it again with the same folder reuses that run instead of adding
-a second one.
+and prints the run ID, all in one transaction: if the load fails, nothing is kept, so a corrected
+retry starts clean. Running it again after a success reuses that run instead of adding a second one.
 """
 import os
 import sqlite3
@@ -56,9 +56,11 @@ def seed(db_path, results_uri=DEFAULT_RESULTS, samplesheet_uri=DEFAULT_SAMPLESHE
     con = loader.connect(db_path)
     try:
         ensure_schema(con)
-        with con:
+        # Adding the run and loading it are one transaction: if the load fails (a wrong samplesheet path,
+        # a missing file), the run is rolled back too, so a corrected retry starts clean.
+        try:
             version_id = ensure_version(con, marker.get("pipeline_version", "1.0.0"), marker.get("pipeline_commit"))
-            row = con.execute("SELECT run_id FROM runs WHERE batch_job_id = ?", (job_id,)).fetchone()
+            row = con.execute("SELECT run_id, results_loaded FROM runs WHERE batch_job_id = ?", (job_id,)).fetchone()
             if row is None:
                 run_id = con.execute(
                     "INSERT INTO runs (version_id, label, input_uri, samplesheet_uri, output_uri, batch_job_id, status) "
@@ -66,8 +68,17 @@ def seed(db_path, results_uri=DEFAULT_RESULTS, samplesheet_uri=DEFAULT_SAMPLESHE
                     (version_id, f"seeded: 16s-bv {marker.get('pipeline_version', '')} smoke run",
                      samplesheet_uri.rsplit("/", 1)[0] + "/", samplesheet_uri, results_uri, job_id)).lastrowid
             else:
-                run_id = row[0]
-        return run_id, loader.load_run(con, run_id, store)
+                run_id, loaded = row
+                if not loaded:
+                    # an unloaded run left by an earlier attempt takes this attempt's paths
+                    con.execute("UPDATE runs SET input_uri = ?, samplesheet_uri = ?, output_uri = ? WHERE run_id = ?",
+                                (samplesheet_uri.rsplit("/", 1)[0] + "/", samplesheet_uri, results_uri, run_id))
+            message = loader.load_run(con, run_id, store)       # commits on success, rolls back on failure
+            con.commit()
+        except BaseException:
+            con.rollback()
+            raise
+        return run_id, message
     finally:
         con.close()
 
