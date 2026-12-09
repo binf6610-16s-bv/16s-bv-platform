@@ -160,7 +160,9 @@ def new_run_page(con, rerun=None):
                    style=FIELD),
         html.Label([html.Strong("Samplesheet (in the input folder)"), html.Br(),
                     dcc.Input(id="nr-samplesheet", type="text", style=INPUT,
-                              value=(again or {}).get("samplesheet", "samplesheet.csv"))], style=FIELD),
+                              value=submit.FIXED_SAMPLESHEET.get(pipeline)
+                              or (again or {}).get("samplesheet", "samplesheet.csv"),
+                              disabled=pipeline in submit.FIXED_SAMPLESHEET)], style=FIELD),
         html.Div(id="nr-settings", children=setting_inputs(con, version_id, (again or {}).get("settings"))),
         html.Label([html.Strong("Label (optional)"), html.Br(),
                     dcc.Input(id="nr-label", type="text", style=INPUT, value=(again or {}).get("label", ""),
@@ -173,11 +175,14 @@ def new_run_page(con, rerun=None):
 
 
 def on_version_change(version_id, prefill):
-    """When the version changes: its settings boxes, and its pipeline's usual input folder."""
+    """When the version changes: its settings boxes, its pipeline's usual input folder, and the
+    samplesheet box (fixed to samplesheet.csv and locked for variant-call)."""
     con = connect()
     try:
         pipeline = pipeline_of(con, version_id)
-        return setting_inputs(con, version_id, prefill), submit.DEFAULT_INPUT.get(pipeline, "")
+        fixed = submit.FIXED_SAMPLESHEET.get(pipeline)
+        return (setting_inputs(con, version_id, prefill), submit.DEFAULT_INPUT.get(pipeline, ""),
+                fixed or "samplesheet.csv", bool(fixed))
     finally:
         con.close()
 
@@ -292,6 +297,7 @@ def create_app():
     ])
     app.callback(Output("page", "children"), Input("url", "pathname"), Input("url", "search"))(render)
     app.callback(Output("nr-settings", "children"), Output("nr-input", "value"),
+                 Output("nr-samplesheet", "value"), Output("nr-samplesheet", "disabled"),
                  Input("nr-version", "value"), State("nr-prefill", "data"),
                  prevent_initial_call=True)(on_version_change)
     app.callback(Output("nr-message", "children"),

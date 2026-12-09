@@ -87,6 +87,11 @@ def check_settings(con, version_id, values):
     return {s["name"]: check_setting(s, (values or {}).get(s["name"])) for s in declared}
 
 
+# variant-call's batch_run.sh always runs samplesheet.csv from its DATA folder, so the form
+# can't choose another name for it: the run would record one file and Batch would use another.
+FIXED_SAMPLESHEET = {"variant-call": "samplesheet.csv"}
+
+
 def check_input(input_uri, samplesheet):
     uri = (input_uri or "").strip()
     if not uri.endswith("/"):
@@ -139,6 +144,10 @@ def submit_run(con, version_id, input_uri, samplesheet="samplesheet.csv", label=
         raise SubmitError("Choose a registered pipeline version.")
     pipeline, version, job_definition = found
     input_uri, samplesheet = check_input(input_uri, samplesheet)
+    fixed = FIXED_SAMPLESHEET.get(pipeline)
+    if fixed and samplesheet != fixed:
+        raise SubmitError(f"{pipeline} always reads {fixed} from the input folder. "
+                          f"Name your samplesheet {fixed}.")
     settings = check_settings(con, version_id, values)
 
     with con:
