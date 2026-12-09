@@ -7,3 +7,6 @@ results/
 *.fastq.gz
 .nextflow*
 .snakemake/
+/smoke/
+/ref/
+/data/

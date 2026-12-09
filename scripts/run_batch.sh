@@ -6,6 +6,7 @@ set -Eeuo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 PIPELINE_SCRIPT="${PROJECT_DIR}/pipeline/run_pipeline.sh"
+VALIDATION_SCRIPT="${SCRIPT_DIR}/validate_outputs.sh"
 RESULT_URI=""
 
 # Scientific defaults
@@ -217,39 +218,7 @@ execute_pipeline() {
 }
 
 validate_outputs() {
-    log "========================================"
-    log "Validating pipeline outputs"
-    log "========================================"
-
-    local required_files=(
-        "analysis/genus_counts.tsv"
-        "analysis/sample_assigned.tsv"
-        "analysis/genus_counts_rarefied.tsv"
-        "analysis/rarefaction_excluded.tsv"
-        "analysis/diversity.tsv"
-        "analysis/tests.tsv"
-        "analysis/differential_genera.tsv"
-        "analysis/controls.tsv"
-        "analysis/sample_qc.tsv"
-        "multiqc/multiqc_report.html"
-        "logs/pipeline.log"
-    )
-
-    local file
-
-    for file in "${required_files[@]}"; do
-        [[ -f "${OUTPUT_DIR}/${file}" ]] \
-            || die "Missing required output: $file"
-
-        if [[ "$file" != "analysis/rarefaction_excluded.tsv" ]]; then
-            [[ -s "${OUTPUT_DIR}/${file}" ]] \
-                || die "Empty required output: $file"
-        fi
-
-        log "PASS: $file"
-    done
-
-    log "All required outputs validated"
+  bash "$VALIDATION_SCRIPT" "$OUTPUT_DIR"
 }
 
 configure_result_location() {
@@ -326,6 +295,10 @@ main() {
     # Verify pipeline entry point
     [[ -f "$PIPELINE_SCRIPT" ]] \
         || die "Pipeline script not found: $PIPELINE_SCRIPT"
+
+    # Verify output validation script
+    [[ -f "$VALIDATION_SCRIPT" ]] \
+        || die "Validation script not found: $VALIDATION_SCRIPT"
 
     # Normalize S3 prefixes
     S3_INPUT_PREFIX="${S3_INPUT_PREFIX%/}/"
