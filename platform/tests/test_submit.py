@@ -120,6 +120,18 @@ class SubmitTest(unittest.TestCase):
         self.assertEqual(env(request), {"DATA": "s3://s3-16s-bv-platform/input/variant-call-smoke",
                                         "RESULTS": "s3://s3-16s-bv-platform/results/variant-call"})
 
+    def test_variant_call_only_takes_samplesheet_csv(self):
+        # batch_run.sh always runs samplesheet.csv, so another name would be recorded but not used
+        with self.assertRaisesRegex(submit.SubmitError, "always reads samplesheet.csv"):
+            submit.submit_run(self.db, 3, "s3://s3-16s-bv-platform/input/variant-call-smoke/",
+                              "other.csv", batch=self.batch)
+        self.assertEqual(self.batch.requests, [])
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM runs").fetchone()[0], 0)
+        run_id = submit.submit_run(self.db, 3, "s3://s3-16s-bv-platform/input/variant-call-smoke/",
+                                   "samplesheet.csv", batch=self.batch)
+        self.assertEqual(self.db.execute("SELECT samplesheet_uri FROM runs WHERE run_id = ?", (run_id,)).fetchone()[0],
+                         "s3://s3-16s-bv-platform/input/variant-call-smoke/samplesheet.csv")
+
     def test_run_again_fills_the_form_from_an_earlier_run(self):
         first = submit.submit_run(self.db, 2, SMOKE, label="deep", values={"rarefaction_depth": 15000}, batch=self.batch)
         again = submit.rerun_values(self.db, first)
@@ -155,10 +167,21 @@ class FormTest(unittest.TestCase):
         self.assertEqual(self.find(page, "nr-version").value, 2)          # newest 16S version first
         box = self.depth_box(page)
         self.assertEqual((box.value, box.min, box.max, box.step), (10000, 1000, 20000, 1000))
-        settings_for_1_0_0, input_value = self.app.on_version_change(1, None)
+        settings_for_1_0_0, input_value, sheet, locked = self.app.on_version_change(1, None)
+        self.assertEqual((sheet, locked), ("samplesheet.csv", False))
         self.assertIsNone(self.depth_box(settings_for_1_0_0))
         self.assertIn("no settings", self.text(settings_for_1_0_0))
         self.assertEqual(input_value, "s3://s3-16s-bv-platform/input/smoke/")
+
+    def test_variant_call_locks_the_samplesheet_box(self):
+        import db
+        con = db.connect()
+        add_variant_call(con)
+        con.commit()
+        con.close()
+        _, input_value, sheet, locked = self.app.on_version_change(3, None)
+        self.assertEqual(input_value, "s3://s3-16s-bv-platform/input/variant-call-smoke/")
+        self.assertEqual((sheet, locked), ("samplesheet.csv", True))
 
     def test_submit_shows_the_new_run_or_the_problem(self):
         ids = [{"type": "nr-setting", "name": "rarefaction_depth"}]
