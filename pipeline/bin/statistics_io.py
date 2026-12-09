@@ -5,6 +5,8 @@ import pandas as pd
 
 GROUPS = ('bv', 'no_bv')
 DIVERSITY_COLUMNS = ['sample_id', 'group', 'shannon', 'pc1', 'pc2']
+TEST_COLUMNS = ['test', 'statistic', 'p_value']
+TEST_DETAIL_COLUMNS = ['status', 'reason']
 
 def read_table(path, columns, sep='\t'):
     table = pd.read_csv(path, sep=sep, keep_default_na=False, dtype=str)
@@ -21,7 +23,16 @@ def metadata(path):
         raise ValueError('samplesheet: duplicate sample_id')
     return table.set_index('sample_id')
 
-def count_matrix(counts_path, sheet_path, depth=None):
+def group_shortfall(meta, ids):
+    groups = meta.loc[ids, 'group']
+    short = [f'{group}: {int(groups.eq(group).sum())}' for group in GROUPS
+             if groups.eq(group).sum() < 2]
+    if short:
+        return 'At least two eligible swabs per group are required; retained ' + ', '.join(short)
+    return None
+
+
+def count_matrix(counts_path, sheet_path, depth=None, *, allow_small_groups=False):
     meta = metadata(sheet_path)
     counts = read_table(counts_path, ['sample_id', 'genus', 'reads'])
     if counts.duplicated(['sample_id', 'genus']).any():
@@ -38,10 +49,11 @@ def count_matrix(counts_path, sheet_path, depth=None):
         ids = sorted(set(counts.sample_id) & set(meta.index[meta.group.isin(GROUPS)]))
     else:
         ids = sorted(meta.index[meta.group.isin(GROUPS)])
-    selected = meta.loc[ids]
-    for group in GROUPS:
-        if selected.group.eq(group).sum() < 2:
-            raise ValueError(f'at least two eligible swabs in {group} are required')
+    if not allow_small_groups:
+        selected = meta.loc[ids]
+        for group in GROUPS:
+            if selected.group.eq(group).sum() < 2:
+                raise ValueError(f'at least two eligible swabs in {group} are required')
     matrix = counts.pivot(index='sample_id', columns='genus', values='reads').reindex(ids).fillna(0)
     matrix = matrix.loc[:, matrix.sum(axis=0) > 0].astype(np.int64)
     if depth is not None and not matrix.sum(axis=1).eq(depth).all():
@@ -57,7 +69,7 @@ def write_diversity(path, meta, matrix, **measurements):
         previous = pd.read_csv(path, sep='\t', dtype={'sample_id': str, 'group': str}).set_index('sample_id')
         if not previous.index.is_unique or set(previous.index) != set(ids):
             raise ValueError('existing diversity.tsv sample IDs differ; use a fresh run directory')
-        if not previous.loc[ids, 'group'].equals(out.group):
+        if previous.loc[ids, 'group'].tolist() != out.group.tolist():
             raise ValueError('existing diversity.tsv groups differ')
         for column in ['shannon', 'pc1', 'pc2']:
             out[column] = previous.loc[ids, column]
@@ -65,15 +77,27 @@ def write_diversity(path, meta, matrix, **measurements):
         out[column] = np.asarray(values)
     out.reset_index()[DIVERSITY_COLUMNS].to_csv(path, sep='\t', index=False)
 
-def write_test(path, name, statistic, pvalue):
-    out = pd.DataFrame(columns=['test', 'statistic', 'p_value'])
+def write_test(path, name, statistic=None, pvalue=None, *, skipped_reason=None):
+    """Keep the original TSV schema for runs with no skipped tests."""
+    out = pd.DataFrame(columns=TEST_COLUMNS)
     if Path(path).exists():
         out = pd.read_csv(path, sep='\t')
-        if set(out.columns) != {'test', 'statistic', 'p_value'} or out.test.duplicated().any():
+        if (set(out.columns) not in (set(TEST_COLUMNS), set(TEST_COLUMNS + TEST_DETAIL_COLUMNS))
+                or out.test.duplicated().any()):
             raise ValueError('invalid existing tests.tsv')
+        out = out.copy()
         out = out[out.test != name]
-    row = pd.DataFrame([{'test': name, 'statistic': statistic, 'p_value': pvalue}])
-    pd.concat([out, row], ignore_index=True).sort_values('test').to_csv(path, sep='\t', index=False)
+    row = {'test': name, 'statistic': statistic, 'p_value': pvalue}
+    columns = TEST_COLUMNS
+    if skipped_reason is not None or 'status' in out:
+        columns = TEST_COLUMNS + TEST_DETAIL_COLUMNS
+        if 'status' not in out:
+            out = out.assign(status='completed', reason='')
+        row.update(status='skipped' if skipped_reason is not None else 'completed',
+                   reason=skipped_reason or '')
+    new = pd.DataFrame([row])
+    result = new if out.empty else pd.concat([out, new], ignore_index=True)
+    result.sort_values('test').to_csv(path, columns=columns, sep='\t', index=False)
 
 
 def mann_whitney(first, second):
