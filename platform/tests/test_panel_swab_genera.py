@@ -51,6 +51,23 @@ class SwabGeneraPanel(unittest.TestCase):
         self.assertAlmostEqual(frame[("bv_1", swab_genera.UNASSIGNED)], 0.1)
         self.assertAlmostEqual(frame[("nobv_1", swab_genera.UNASSIGNED)], 0.05)
 
+    def test_a_swabs_largest_genus_is_named_even_if_rare_elsewhere(self):
+        self.db.execute("INSERT INTO samples (run_id, sample_id, grp) VALUES (1, 'nobv_3', 'no_bv')")
+        self.db.executemany("INSERT INTO genus_counts (run_id, sample_id, genus, reads, share) VALUES (1, 'nobv_3', ?, ?, ?)",
+                            [("Leptotrichia", 175, 0.175), ("Lactobacillus", 10, 0.01)])
+        frame = swab_genera.data(self.db, 1, top=2)
+        self.assertIn("Leptotrichia", set(frame["genus"]), "the largest genus of nobv_3 is named, not hidden in Other")
+        self.assertEqual(frame.attrs["order"][:2], ["Lactobacillus", "Gardnerella"])
+        self.assertEqual(frame.attrs["order"][-2:], [swab_genera.OTHER, swab_genera.UNASSIGNED])
+
+    def test_every_named_genus_gets_its_own_colour(self):
+        order = [f"g{i}" for i in range(20)] + [swab_genera.OTHER, swab_genera.UNASSIGNED]
+        colours = swab_genera.colors(order)
+        named = [colours[g] for g in order[:20]]
+        self.assertEqual(len(set(named)), 20, "no two named genera share a colour")
+        self.assertNotIn(colours[swab_genera.UNASSIGNED], named)
+        self.assertNotIn(colours[swab_genera.OTHER], named)
+
     def test_a_swab_without_reads_is_named(self):
         self.assertEqual(swab_genera.no_reads(self.db, 1), ["nobv_2"])
 
