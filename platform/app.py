@@ -7,7 +7,8 @@ Run it from the repository root:
 
 Pages:
     /               Run history: every run, newest first, with its pipeline, version, depth and status
-    /new            New run form (SCRUM-19 fills this page in)
+    /new            New run form: pipeline version, input, settings (the depth for 16S 1.1.0); submits to Batch
+    /new?rerun=<id> The same form filled in from an earlier run ("Run again with these settings")
     /runs/<run_id>  The run's results: the 16S results page with its panels, or the variant-call page
     /s3             What is in the host project's S3 bucket (to be filled in)
 
@@ -19,9 +20,12 @@ import importlib
 import sys
 from pathlib import Path
 
-from dash import Dash, Input, Output, dash_table, dcc, html
+from urllib.parse import parse_qs
+
+from dash import ALL, Dash, Input, Output, State, dash_table, dcc, html
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import submit  # noqa: E402
 from db import connect  # noqa: E402
 from results_16s import render_results_16s  # noqa: E402
 
@@ -88,16 +92,123 @@ def run_history_page(con):
     return _page("Run history", _note("Click a run to open its results. Filter any column by typing in its header."), table)
 
 
-# --- New run (SCRUM-19) ---------------------------------------------------------------------
+# --- New run (SCRUM-19, SCRUM-22) -----------------------------------------------------------
 
-def new_run_page(con):
-    versions = con.execute(
-        "SELECT p.title, v.version FROM pipeline_versions v JOIN pipelines p USING (pipeline_id) "
-        "ORDER BY p.name, v.version").fetchall()
-    listed = html.Ul([html.Li(f"{title} {version}") for title, version in versions]) if versions \
-        else _note("No pipeline versions are registered yet.")
-    return _page("New run", _note("The form to start a run on AWS Batch comes with SCRUM-19."),
-                 html.H3("Registered pipeline versions"), listed)
+FIELD = {"display": "block", "marginBottom": "16px"}
+INPUT = {"width": "100%", "maxWidth": "560px", "padding": "6px"}
+
+
+def version_options(con):
+    rows = con.execute(
+        "SELECT v.version_id, p.name, p.title, v.version FROM pipeline_versions v "
+        "JOIN pipelines p USING (pipeline_id) ORDER BY p.name, v.version").fetchall()
+    return [{"label": f"{title} {version}", "value": version_id, "pipeline": name}
+            for version_id, name, title, version in rows]
+
+
+def pipeline_of(con, version_id):
+    row = con.execute("SELECT p.name FROM pipeline_versions v JOIN pipelines p USING (pipeline_id) "
+                      "WHERE v.version_id = ?", (version_id,)).fetchone()
+    return row[0] if row else None
+
+
+def setting_inputs(con, version_id, prefill=None):
+    """One labelled box per setting the version declares; none for versions without settings."""
+    settings = submit.version_settings(con, version_id) if version_id else []
+    if not settings:
+        return _note("This version has no settings to choose.")
+    boxes = []
+    for s in settings:
+        value = (prefill or {}).get(s["name"], s["default_value"])
+        number = s["value_type"] in ("integer", "number")
+        hint = (f"Default {float(s['default_value']):,.0f}; from {s['min_value']:,.0f} to {s['max_value']:,.0f} "
+                f"in steps of {s['step']:,.0f}." if number and s["min_value"] is not None else
+                f"Default {s['default_value']}.")
+        boxes.append(html.Label([
+            html.Strong(s["label"]), html.Br(),
+            dcc.Input(id={"type": "nr-setting", "name": s["name"]}, type="number" if number else "text",
+                      value=float(value) if number else value, min=s["min_value"], max=s["max_value"],
+                      step=s["step"], debounce=True, style=INPUT),
+            html.Div(s["help_text"] or hint, style={"color": "#5b6577", "fontSize": "0.9em"}),
+        ], style=FIELD))
+    return html.Div(boxes)
+
+
+def new_run_page(con, rerun=None):
+    options = version_options(con)
+    if not options:
+        return _page("New run", _note("No pipeline versions are registered yet, so no run can start."))
+    again = submit.rerun_values(con, int(rerun)) if rerun and str(rerun).isdigit() else None
+    if again:
+        version_id = again["version_id"]
+    else:
+        newest_16s = [o["value"] for o in options if o["pipeline"] == "16s-bv"]
+        version_id = (newest_16s or [options[0]["value"]])[-1]
+    pipeline = pipeline_of(con, version_id)
+    intro = (_note(f"Run again with the settings of run {rerun}. Change anything before you submit.")
+             if again else _note("Choose a pipeline version and its input, then submit: the run starts on AWS Batch."))
+    return _page("New run", intro, html.Div([
+        dcc.Store(id="nr-prefill", data=(again or {}).get("settings")),
+        dcc.Store(id="nr-rerun", data=int(rerun) if again else None),
+        html.Label([html.Strong("Pipeline and version"), html.Br(),
+                    dcc.Dropdown(id="nr-version", value=version_id, clearable=False,
+                                 options=[{"label": o["label"], "value": o["value"]} for o in options],
+                                 style={"maxWidth": "560px"})], style=FIELD),
+        html.Label([html.Strong("Input folder in S3"), html.Br(),
+                    dcc.Input(id="nr-input", type="text", style=INPUT,
+                              value=(again or {}).get("input_uri") or submit.DEFAULT_INPUT.get(pipeline, ""))],
+                   style=FIELD),
+        html.Label([html.Strong("Samplesheet (in the input folder)"), html.Br(),
+                    dcc.Input(id="nr-samplesheet", type="text", style=INPUT,
+                              value=submit.FIXED_SAMPLESHEET.get(pipeline)
+                              or (again or {}).get("samplesheet", "samplesheet.csv"),
+                              disabled=pipeline in submit.FIXED_SAMPLESHEET)], style=FIELD),
+        html.Div(id="nr-settings", children=setting_inputs(con, version_id, (again or {}).get("settings"))),
+        html.Label([html.Strong("Label (optional)"), html.Br(),
+                    dcc.Input(id="nr-label", type="text", style=INPUT, value=(again or {}).get("label", ""),
+                              placeholder="e.g. smoke set at depth 13,000")], style=FIELD),
+        html.Button("Submit run", id="nr-submit", n_clicks=0,
+                    style={"padding": "8px 18px", "background": "#4a1f33", "color": "#fff",
+                           "border": "none", "borderRadius": "6px", "cursor": "pointer"}),
+        html.Div(id="nr-message", style={"marginTop": "16px"}),
+    ]))
+
+
+def on_version_change(version_id, prefill):
+    """When the version changes: its settings boxes, its pipeline's usual input folder, and the
+    samplesheet box (fixed to samplesheet.csv and locked for variant-call)."""
+    con = connect()
+    try:
+        pipeline = pipeline_of(con, version_id)
+        fixed = submit.FIXED_SAMPLESHEET.get(pipeline)
+        return (setting_inputs(con, version_id, prefill), submit.DEFAULT_INPUT.get(pipeline, ""),
+                fixed or "samplesheet.csv", bool(fixed))
+    finally:
+        con.close()
+
+
+def on_submit(n_clicks, version_id, input_uri, samplesheet, label, setting_values, setting_ids, rerun_of,
+              batch=None):
+    """Submit the form; return the message to show under it."""
+    if not n_clicks:
+        return ""
+    values = {i["name"]: v for i, v in zip(setting_ids or [], setting_values or [])}
+    con = connect()
+    try:
+        run_id = submit.submit_run(con, version_id, input_uri, samplesheet, label, values,
+                                   batch=batch, rerun_of=rerun_of)
+        status, reason = con.execute("SELECT status, status_reason FROM runs WHERE run_id = ?",
+                                     (run_id,)).fetchone()
+    except submit.SubmitError as error:
+        return html.P(str(error), style={"color": "#b42318"}, role="alert")
+    finally:
+        con.close()
+    if status == "FAILED":
+        return html.P([f"Run {run_id} was recorded, but {reason} ",
+                       dcc.Link("See it in the run history.", href="/")], style={"color": "#b42318"}, role="alert")
+    return html.P([f"Run {run_id} was submitted to AWS Batch. ",
+                   dcc.Link("Follow it in the run history", href="/"), " or ",
+                   dcc.Link("open its page", href=f"/runs/{run_id}"), "."], style={"color": "#1b7f3b"})
 
 
 # --- Results --------------------------------------------------------------------------------
@@ -149,15 +260,16 @@ def s3_page(con):
 
 # --- Routing --------------------------------------------------------------------------------
 
-def render(pathname):
+def render(pathname, search=None):
     """Return the page for a URL path. Kept separate from the callback so tests can call it."""
     path = (pathname or "/").rstrip("/") or "/"
+    query = parse_qs((search or "").lstrip("?"))
     con = connect()
     try:
         if path == "/":
             return run_history_page(con)
         if path == "/new":
-            return new_run_page(con)
+            return new_run_page(con, rerun=(query.get("rerun") or [None])[0])
         if path == "/s3":
             return s3_page(con)
         if path.startswith("/runs/"):
@@ -183,7 +295,19 @@ def create_app():
         html.Main(id="page", style={"maxWidth": "1150px", "margin": "0 auto", "padding": "24px",
                                     "fontFamily": "system-ui, sans-serif"}),
     ])
-    app.callback(Output("page", "children"), Input("url", "pathname"))(render)
+    app.callback(Output("page", "children"), Input("url", "pathname"), Input("url", "search"))(render)
+    app.callback(Output("nr-settings", "children"), Output("nr-input", "value"),
+                 Output("nr-samplesheet", "value"), Output("nr-samplesheet", "disabled"),
+                 Input("nr-version", "value"), State("nr-prefill", "data"),
+                 prevent_initial_call=True)(on_version_change)
+    app.callback(Output("nr-message", "children"),
+                 Input("nr-submit", "n_clicks"),
+                 State("nr-version", "value"), State("nr-input", "value"), State("nr-samplesheet", "value"),
+                 State("nr-label", "value"),
+                 State({"type": "nr-setting", "name": ALL}, "value"),
+                 State({"type": "nr-setting", "name": ALL}, "id"),
+                 State("nr-rerun", "data"),
+                 prevent_initial_call=True)(on_submit)
     return app
 
 
