@@ -60,6 +60,47 @@ class SwabGeneraPanel(unittest.TestCase):
         self.assertEqual(frame.attrs["order"][:2], ["Lactobacillus", "Gardnerella"])
         self.assertEqual(frame.attrs["order"][-2:], [swab_genera.OTHER, swab_genera.UNASSIGNED])
 
+    def many_swabs(self, dominant, common=10):
+        """A run of `dominant` swabs, each with its own largest genus (rare elsewhere), plus `common`
+        genera at 4 % in every swab, which together outweigh any one swab's largest genus."""
+        db = sqlite3.connect(":memory:")
+        db.execute("PRAGMA foreign_keys = ON")
+        db.executescript((PLATFORM / "schema.sql").read_text())
+        db.execute("INSERT INTO pipelines (pipeline_id, name, title, ecr_repository) VALUES (1, '16s-bv', '16S', 'r')")
+        db.execute("INSERT INTO pipeline_versions (version_id, pipeline_id, version, git_tag, image_tag, job_definition) "
+                   "VALUES (1, 1, '1.1.0', 'v1.1.0', '1.1.0', 'j:1')")
+        db.execute("INSERT INTO runs (run_id, version_id, input_uri, samplesheet_uri) VALUES (1, 1, 's3://b/i/', 's3://b/i/s.csv')")
+        for i in range(dominant):
+            swab = f"s{i:02d}"
+            db.execute("INSERT INTO samples (run_id, sample_id, grp) VALUES (1, ?, ?)", (swab, "bv" if i % 2 else "no_bv"))
+            rows = [(swab, f"Dominant{i:02d}", 0.40 - i * 0.001)] + [(swab, f"Common{j}", 0.04) for j in range(common)]
+            db.executemany("INSERT INTO genus_counts (run_id, sample_id, genus, reads, share) VALUES (1, ?, ?, 1, ?)", rows)
+        return db
+
+    def test_each_swabs_largest_genus_comes_before_the_common_genera(self):
+        # 15 swabs, each with its own largest genus, plus 10 genera common to all: 25 candidates for 20 colours.
+        frame = swab_genera.data(self.many_swabs(15), 1)
+        named = [g for g in frame.attrs["order"] if g not in swab_genera.REST_COLORS]
+        self.assertEqual(len(named), swab_genera.MAX_NAMED)
+        self.assertTrue(all(f"Dominant{i:02d}" in named for i in range(15)), "every swab's largest genus is named")
+        self.assertEqual(sum(g.startswith("Common") for g in named), 5, "the common genera fill the 5 places left")
+        self.assertEqual(frame.attrs["largest_not_named"], [])
+
+    def test_more_largest_genera_than_colours_names_the_swabs_left_in_other(self):
+        frame = swab_genera.data(self.many_swabs(22), 1)
+        named = [g for g in frame.attrs["order"] if g not in swab_genera.REST_COLORS]
+        self.assertEqual(len(named), swab_genera.MAX_NAMED)
+        self.assertTrue(all(g.startswith("Dominant") for g in named), "the swabs' largest genera take every place")
+        self.assertEqual(frame.attrs["largest_not_named"], ["s20", "s21"], "the two with the smallest shares")
+        for swab in ("s20", "s21"):
+            self.assertNotIn(f"Dominant{swab[1:]}", set(frame[frame.sample_id == swab]["genus"]))
+
+    @unittest.skipUnless(HAS_DASH, "needs dash and plotly")
+    def test_the_panel_says_which_swabs_largest_genus_is_in_other(self):
+        text = str(swab_genera.panel(self.many_swabs(22), 1))
+        self.assertIn("Up to 20 genera are named", text)
+        self.assertIn("s20, s21", text)
+
     def test_every_named_genus_gets_its_own_colour(self):
         order = [f"g{i}" for i in range(20)] + [swab_genera.OTHER, swab_genera.UNASSIGNED]
         colours = swab_genera.colors(order)
