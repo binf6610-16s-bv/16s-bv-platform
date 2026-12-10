@@ -68,10 +68,13 @@ def summary(frame, depth_reads):
         return "This run has no QC results loaded."
     swabs = frame[frame["group"].isin([GROUP_LABELS[g] for g in SWABS])]
     parts = [f"{len(frame)} samples ({len(swabs)} swabs)."]
+    def median(col):                                     # None when no swab has the value
+        values = pd.to_numeric(swabs[col]).dropna()
+        return None if values.empty else values.median()
     medians = [(f"{m:.0f} %", what) for m, what in (
-        (pd.to_numeric(swabs["pct_kept"]).median(), "of read pairs kept their primers and passed trimming"),
-        (pd.to_numeric(swabs["pct_merged"]).median(), "became merged reads"),
-        (pd.to_numeric(swabs["pct_assigned"]).median(), "were assigned to a genus")) if not pd.isna(m)]
+        (median("pct_kept"), "of read pairs kept their primers and passed trimming"),
+        (median("pct_merged"), "became merged reads"),
+        (median("pct_assigned"), "were assigned to a genus")) if m is not None]
     if medians:
         said = [f"{m} {what}" for m, what in medians]
         parts.append(f"In the swabs, a median {', '.join(said[:-1]) + ' and ' if len(said) > 1 else ''}{said[-1]}.")
