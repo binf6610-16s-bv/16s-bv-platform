@@ -1,0 +1,68 @@
+# Platform CI (SCRUM-18): every change to the platform gets its tests run on GitHub's machine
+# before it joins main. It installs the app's packages, checks that the app starts and serves
+# its pages, and runs every test in platform/tests (schema, results pages, panels, loader,
+# New run form). The tests use a stand-in for AWS Batch, so CI needs no AWS access or secrets.
+name: Platform CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "platform/**"
+      - ".github/workflows/platform-ci.yml"
+  pull_request:
+    paths:
+      - "platform/**"
+      - ".github/workflows/platform-ci.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  platform-tests:
+    name: Platform tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install the platform's packages
+        run: |
+          python -m pip install --upgrade pip
+          if [ -f platform/requirements.txt ]; then
+            pip install -r platform/requirements.txt
+          else
+            pip install dash plotly pandas boto3
+          fi
+
+      - name: Check the app starts and serves its pages
+        env:
+          PLATFORM_DB: ${{ runner.temp }}/platform.db
+        run: |
+          if [ -f platform/app.py ]; then
+            python - <<'PY'
+          import sys
+          sys.path.insert(0, "platform")
+          import app
+          with app.server.test_client() as client:
+              for path in ("/", "/_dash-layout"):
+                  status = client.get(path).status_code
+                  print(f"{path}: {status}")
+                  assert status == 200, path
+          for page in ("/", "/new", "/s3", "/runs/1"):
+              app.render(page)
+              print(f"rendered {page}")
+          PY
+          else
+            echo "platform/app.py is not on this branch yet; skipping the start check"
+          fi
+
+      - name: Run the platform tests
+        run: python -m unittest discover -s platform/tests -v
