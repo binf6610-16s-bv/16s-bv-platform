@@ -80,6 +80,45 @@ class SampleQcPanel(unittest.TestCase):
         self.assertEqual(div.children[0].children, "Did each sample give enough good reads?")
         self.assertEqual(len(div.children[2].data), 4)
 
+    def test_one_missing_assigned_count_is_not_available(self):
+        con = database()
+        con.execute("UPDATE sample_qc SET assigned = NULL WHERE sample_id = 's1'")
+        frame = sample_qc.data(con, 1).set_index("sample_id")
+        self.assertIsNone(frame.loc["s1", "assigned"])
+        self.assertIsNone(frame.loc["s1", "pct_assigned"])
+        self.assertEqual(frame.loc["s1", "reaches_depth"], "Not available")   # not "left out": we can't tell
+        self.assertEqual(frame.loc["s1", "pct_kept"], 80.0)                    # the other counts still show
+        self.assertEqual(frame.loc["s2", "reaches_depth"], "no: left out")
+        text = sample_qc.summary(frame.reset_index(), 10000)
+        self.assertIn("1 swab had fewer than 10,000", text)
+        self.assertIn("The assigned reads of s1 are not available", text)
+
+    def test_every_count_missing_does_not_crash(self):
+        con = database()
+        con.execute("UPDATE sample_qc SET reads_in = NULL, pairs_kept = NULL, merged = NULL, assigned = NULL")
+        frame = sample_qc.data(con, 1)
+        self.assertTrue(frame["pct_assigned"].isna().all())
+        self.assertEqual(list(frame["reaches_depth"]), ["Not available", "Not available", "", ""])
+        text = sample_qc.summary(frame, 10000)
+        self.assertNotIn("nan", text)
+        self.assertNotIn("Every swab reached", text)
+
+    def test_panel_shows_not_available(self):
+        try:
+            import dash  # noqa: F401
+        except ImportError:
+            self.skipTest("dash not installed")
+        import json
+        con = database()
+        con.execute("UPDATE sample_qc SET assigned = NULL WHERE sample_id = 's1'")
+        table = sample_qc.panel(con, 1).children[2]
+        s1 = next(r for r in table.data if r["sample_id"] == "s1")
+        self.assertIsNone(s1["assigned"])                        # sent as null, not NaN
+        self.assertEqual(s1["reaches_depth"], "Not available")
+        json.dumps(table.data, allow_nan=False)                   # valid JSON for the browser
+        assigned = next(c for c in table.columns if c["id"] == "assigned")
+        self.assertEqual(assigned["format"]["nully"], "Not available")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)
