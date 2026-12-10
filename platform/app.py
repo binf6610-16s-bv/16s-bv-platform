@@ -20,11 +20,15 @@ import importlib
 import sys
 from pathlib import Path
 
+import threading
+import time
+
 from urllib.parse import parse_qs
 
-from dash import ALL, Dash, Input, Output, State, dash_table, dcc, html
+from dash import ALL, Dash, Input, Output, State, dash_table, dcc, html, no_update, ctx
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import batch_status  # noqa: E402
 import submit  # noqa: E402
 from db import connect  # noqa: E402
 from results_16s import render_results_16s  # noqa: E402
@@ -43,6 +47,15 @@ PIPELINE_16S = "16s-bv"
 PIPELINE_VARIANT_CALL = "variant-call"
 
 STATUS_COLOURS = {"SUCCEEDED": "#1b7f3b", "FAILED": "#b42318"}
+
+# SCRUM-20: AWS Batch status polling interval in milliseconds.
+STATUS_POLL_INTERVAL = 15_000
+
+# Prevent overlapping and redundant AWS Batch polling requests.
+STATUS_POLL_LOCK = threading.Lock()
+STATUS_POLL_COOLDOWN = STATUS_POLL_INTERVAL / 1000
+
+_last_status_poll = None
 
 
 def _page(title, *children):
@@ -258,6 +271,81 @@ def s3_page(con):
     return _page("S3 data", _note("The input and results folders in s3://s3-16s-bv-platform/ will be listed here."))
 
 
+
+def sync_statuses_if_due(con, batch=None):
+    """Synchronize AWS Batch statuses if no recent poll has occurred."""
+
+    global _last_status_poll
+
+    # Allow explicitly injected clients for deterministic testing.
+    if batch is not None:
+        return batch_status.sync_run_statuses(con, batch=batch)
+
+    # Do not block another browser while polling is in progress.
+    if not STATUS_POLL_LOCK.acquire(blocking=False):
+        return 0
+
+    try:
+        now = time.monotonic()
+
+        if (
+            _last_status_poll is not None
+            and now - _last_status_poll < STATUS_POLL_COOLDOWN
+        ):
+            return 0
+
+        try:
+            return batch_status.sync_run_statuses(con)
+        finally:
+            _last_status_poll = time.monotonic()
+
+    finally:
+        STATUS_POLL_LOCK.release()
+
+
+# --- AWS Batch status polling (SCRUM-20) --------------------------
+
+
+def poll_run_statuses(n_intervals, previous_snapshot, batch=None):
+    """Synchronize unfinished runs and publish changed run metadata."""
+
+    con = connect()
+
+    try:
+        sync_statuses_if_due(con, batch=batch)
+
+        rows = con.execute(
+            """
+            SELECT run_id,
+                   status,
+                   status_reason,
+                   started_at,
+                   finished_at,
+                   results_loaded
+            FROM runs
+            ORDER BY run_id
+            """
+        ).fetchall()
+
+        snapshot = {
+            str(row[0]): {
+                "status": row[1],
+                "status_reason": row[2],
+                "started_at": row[3],
+                "finished_at": row[4],
+                "results_loaded": row[5],
+            }
+            for row in rows
+        }
+
+        if snapshot == previous_snapshot:
+            return no_update
+
+        return snapshot
+
+    finally:
+        con.close()
+
 # --- Routing --------------------------------------------------------------------------------
 
 def render(pathname, search=None):
@@ -280,6 +368,52 @@ def render(pathname, search=None):
     finally:
         con.close()
 
+def render_with_polling(
+    pathname,
+    search,
+    snapshot,
+    rendered_snapshot,
+):
+    """Render navigation changes and relevant run status updates."""
+
+    path = (pathname or "/").rstrip("/") or "/"
+
+    triggered = ctx.triggered_prop_ids
+
+    navigation_changed = (
+        not triggered
+        or "url.pathname" in triggered
+        or "url.search" in triggered
+    )
+
+    if navigation_changed:
+        return render(pathname, search), snapshot
+
+    # Polling must not reset the New run form or S3 page.
+    if path != "/" and not path.startswith("/runs/"):
+        return no_update, no_update
+
+    current = snapshot or {}
+    previous = rendered_snapshot or {}
+
+    # Refresh run history only when run metadata changes.
+    if path == "/":
+        if current == previous:
+            return no_update, no_update
+
+        return render(pathname, search), snapshot
+
+    # Refresh an individual run only when that run changes.
+    run_id = path.split("/")[2]
+
+    if not run_id.isdigit():
+        return no_update, no_update
+
+    if current.get(run_id) == previous.get(run_id):
+        return no_update, no_update
+
+    return render(pathname, search), snapshot
+
 
 def navigation():
     links = [dcc.Link(label, href=href, style={"marginRight": "18px", "color": "#fff"}) for href, label in NAV]
@@ -291,11 +425,48 @@ def create_app():
     app = Dash(__name__, title=TITLE, suppress_callback_exceptions=True)
     app.layout = html.Div([
         dcc.Location(id="url"),
+
+        # SCRUM-20: periodically synchronize AWS Batch run statuses.
+        dcc.Interval(
+            id="status-poll-interval",
+            interval=STATUS_POLL_INTERVAL,
+            n_intervals=0,
+        ),
+
+        dcc.Store(
+            id="status-poll-snapshot",
+            data=None,
+            storage_type="memory",
+        ),
+
+        dcc.Store(
+            id="rendered-run-snapshot",
+            data=None,
+            storage_type="memory",
+        ),
+
         navigation(),
         html.Main(id="page", style={"maxWidth": "1150px", "margin": "0 auto", "padding": "24px",
                                     "fontFamily": "system-ui, sans-serif"}),
     ])
-    app.callback(Output("page", "children"), Input("url", "pathname"), Input("url", "search"))(render)
+
+    # SCRUM-20: periodically synchronize run statuses.
+    app.callback(
+        Output("status-poll-snapshot", "data"),
+        Input("status-poll-interval", "n_intervals"),
+        State("status-poll-snapshot", "data"),
+    )(poll_run_statuses)
+
+    # Render navigation and relevant run status changes.
+    app.callback(
+        Output("page", "children"),
+        Output("rendered-run-snapshot", "data"),
+        Input("url", "pathname"),
+        Input("url", "search"),
+        Input("status-poll-snapshot", "data"),
+        State("rendered-run-snapshot", "data"),
+    )(render_with_polling)
+
     app.callback(Output("nr-settings", "children"), Output("nr-input", "value"),
                  Output("nr-samplesheet", "value"), Output("nr-samplesheet", "disabled"),
                  Input("nr-version", "value"), State("nr-prefill", "data"),
