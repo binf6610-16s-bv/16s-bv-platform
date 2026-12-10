@@ -79,24 +79,38 @@ def register_depth_setting(con, version_id):
 
 
 def register_versions(db_path, job_16s, job_variant):
-    """Register both pipeline versions in a single transaction."""
+    """Register available pipeline versions in a single transaction."""
 
     con = connect(db_path)
 
     try:
         with con:
-            version_16s = register_version(
+            version_16s_old = register_version(
                 con,
                 name="16s-bv",
                 title="16S BV",
                 repository="16s-bv-pipeline",
-                version="1.1.0",
-                git_tag="v1.1.0",
-                image_tag="v1.1.0",
-                job_definition=job_16s,
+                version="1.0.0",
+                git_tag="v1.0.0",
+                image_tag="v1.0.0",
+                job_definition="16s-bv-pipeline:1",
             )
 
-            register_depth_setting(con, version_16s)
+            version_16s = None
+
+            if job_16s:
+                version_16s = register_version(
+                    con,
+                    name="16s-bv",
+                    title="16S BV",
+                    repository="16s-bv-pipeline",
+                    version="1.1.0",
+                    git_tag="v1.1.0",
+                    image_tag="v1.1.0",
+                    job_definition=job_16s,
+                )
+
+                register_depth_setting(con, version_16s)
 
             version_variant = register_version(
                 con,
@@ -110,14 +124,19 @@ def register_versions(db_path, job_16s, job_variant):
             )
 
         print(f"Database: {db_path}")
-        print(f"Registered 16s-bv 1.1.0 (version ID: {version_16s})")
-        print(f"  Job definition: {job_16s}")
-        print("  Rarefaction depth: 10000 (1000-20000, step 1000)")
 
-        print(
-            f"Registered variant-call 1.0.1 "
-            f"(version ID: {version_variant})"
-        )
+        print(f"Registered 16s-bv 1.0.0 (version ID: {version_16s_old})")
+        print("  Job definition: 16s-bv-pipeline:1")
+        print("  Rarefaction depth: fixed at 10000")
+
+        if version_16s is not None:
+            print(f"Registered 16s-bv 1.1.0 (version ID: {version_16s})")
+            print(f"  Job definition: {job_16s}")
+            print("  Rarefaction depth: 10000 (1000-20000, step 1000)")
+        else:
+            print("Skipped 16s-bv 1.1.0 registration: no job definition provided.")
+
+        print(f"Registered variant-call 1.0.1 (version ID: {version_variant})")
         print(f"  Job definition: {job_variant}")
 
         print("Pipeline version registration complete.")
@@ -139,21 +158,26 @@ def main():
     parser.add_argument(
         "--16s-job-definition",
         dest="job_16s",
-        required=True,
-        help="16s-bv-pipeline:<revision>",
+        default=None,
+        help="16S v1.1.0 job definition (optional until deployed)",
     )
 
     parser.add_argument(
         "--variant-job-definition",
         dest="job_variant",
-        required=True,
-        help="variant-call:<revision>",
+        default="variant-call:3",
+        help="Variant-call v1.0.1 job definition",
     )
 
     args = parser.parse_args()
 
-    if not re.fullmatch(r"16s-bv-pipeline:[1-9]\d*", args.job_16s):
+    if args.job_16s and not re.fullmatch(
+        r"16s-bv-pipeline:[1-9]\d*", args.job_16s
+    ):
         parser.error("Expected 16s-bv-pipeline:<revision>")
+
+    if args.job_16s == "16s-bv-pipeline:1":
+        parser.error("Revision 1 runs v1.0.0, not v1.1.0")
 
     if not re.fullmatch(r"variant-call:[1-9]\d*", args.job_variant):
         parser.error("Expected variant-call:<revision>")
