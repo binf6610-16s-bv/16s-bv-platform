@@ -21,3 +21,18 @@ To run the same on a laptop with Docker, from the top of the repository:
     docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD":/repo -w /repo/variant-call/tests/smoke \
       -e REF=/repo/variant-call/tests/smoke/smoke.fa -e REGION=smoke_1mb -e THREADS=4 \
       variant-call:ci bash /repo/variant-call/run_pipeline.sh samplesheet.csv /repo/variant-call/ci-out
+
+## Release
+
+CD (`.github/workflows/variant-call-cd.yml`) releases variant-call into the platform's AWS project. When CI passes on main, push a tag `variant-call-vX.Y.Z`:
+
+    git tag variant-call-v1.0.2 && git push origin variant-call-v1.0.2
+
+CD then builds the image from `variant-call/aws/Dockerfile`, pushes it to the ECR repository `variant-call` tagged `X.Y.Z`, registers a new revision of the `variant-call` job definition (the image named by its digest, with the version and commit passed in), and runs the smoke set (`input/variant-call-smoke/`) on `16s-bv-queue`, waiting until it succeeds. Results go to `results/variant-call/`. Only `variant-call-v*` tags start it; the 16S pipeline's `v1.0.0`-style tags start the 16S CD instead.
+
+A published tag never moves: a fix to a release gets a new version.
+
+| Version | Result |
+|---|---|
+| 1.0.0 | CD failed at a sign-in to the public ECR registry, which the CD user isn't allowed. Not registered on the platform. |
+| 1.0.1 | The same pipeline without that sign-in. The first successful release: image in ECR, job definition in Batch, smoke run succeeded. |
