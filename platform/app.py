@@ -42,6 +42,7 @@ PANELS_16S = {
     "composition": "panels.swab_genera",    # SCRUM-52 (Aarohi)
     "excluded": "panels.left_out",          # SCRUM-53 (Aarohi)
     "controls": "panels.controls",          # SCRUM-54 (Aarohi)
+    "named_genera": "panels.named_genera",  # SCRUM-61 (Elyse)
 }
 PIPELINE_16S = "16s-bv"
 PIPELINE_VARIANT_CALL = "variant-call"
