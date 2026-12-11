@@ -82,7 +82,8 @@ def _tooltips(shown):
 
 def _dropdown(id_, label, options):
     return html.Label([html.Strong(label),
-                       dcc.Dropdown(id=id_, options=options, multi=True, placeholder="All")],
+                        dcc.Dropdown(id=id_, options=options, multi=True, placeholder="All",
+                        persistence=True, persistence_type="session")],
                       style={"flex": "1", "minWidth": "200px"})
 
 
@@ -125,8 +126,7 @@ def page(con, make_page, make_note):
 
 
 @callback(Output("run-history", "data"), Output("run-history", "tooltip_data"),
-          Input("rh-pipeline", "value"), Input("rh-version", "value"), Input("rh-status", "value"),
-          prevent_initial_call=True)
+        Input("rh-pipeline", "value"), Input("rh-version", "value"), Input("rh-status", "value"))
 def on_filter(pipelines, versions, statuses):
     con = connect()
     try:
