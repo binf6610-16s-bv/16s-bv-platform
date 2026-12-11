@@ -66,43 +66,17 @@ def _note(text):
     return html.P(text, style={"color": "#5b6577"})
 
 
-# --- Run history ----------------------------------------------------------------------------
+# --- Run history (platform/run_history.py) --------------------------------------------------
+# Imported here, before create_app(), so its filter callback is registered when the app starts.
+import run_history  # noqa: E402
+
 
 def run_history_rows(con):
-    cursor = con.execute(
-        "SELECT run_id, pipeline, version, label, status, rarefaction_depth, submitted_at, finished_at "
-        "FROM run_history ORDER BY submitted_at DESC, run_id DESC")
-    names = [c[0] for c in cursor.description]
-    return [dict(zip(names, row)) for row in cursor]
+    return run_history.rows(con)
 
 
 def run_history_page(con):
-    rows = run_history_rows(con)
-    if not rows:
-        return _page("Run history", _note("No runs yet. Start one from New run."),
-                     dcc.Link("New run", href="/new"))
-    for row in rows:
-        row["run"] = f"[{row['label'] or 'Run ' + str(row['run_id'])}](/runs/{row['run_id']})"
-        row["rarefaction_depth"] = row["rarefaction_depth"] or ""
-    columns = [("run", "Run"), ("pipeline", "Pipeline"), ("version", "Version"),
-               ("rarefaction_depth", "Depth"), ("status", "Status"),
-               ("submitted_at", "Submitted (UTC)"), ("finished_at", "Finished (UTC)")]
-    table = dash_table.DataTable(
-        id="run-history",
-        data=rows,
-        columns=[{"name": label, "id": key, "presentation": "markdown" if key == "run" else "input"}
-                 for key, label in columns],
-        sort_action="native",
-        filter_action="native",
-        markdown_options={"link_target": "_self"},
-        style_table={"overflowX": "auto"},
-        style_cell={"textAlign": "left", "padding": "6px"},
-        style_data_conditional=[
-            {"if": {"filter_query": f"{{status}} = {status}", "column_id": "status"},
-             "color": colour, "fontWeight": "600"}
-            for status, colour in STATUS_COLOURS.items()],
-    )
-    return _page("Run history", _note("Click a run to open its results. Filter any column by typing in its header."), table)
+    return run_history.page(con, _page, _note)
 
 
 # --- New run (SCRUM-19, SCRUM-22) -----------------------------------------------------------
