@@ -32,6 +32,19 @@ def text(component):
     return " ".join(parts)
 
 
+def find(component, component_id):
+    """The component with this id inside a Dash component tree, or None."""
+    if getattr(component, "id", None) == component_id:
+        return component
+    children = getattr(component, "children", None)
+    for child in children if isinstance(children, (list, tuple)) else [children]:
+        if child is not None and not isinstance(child, (str, int, float)):
+            hit = find(child, component_id)
+            if hit is not None:
+                return hit
+    return None
+
+
 @unittest.skipUnless(HAS_DASH, "needs dash, plotly and pandas (platform/requirements.txt)")
 class AppTest(unittest.TestCase):
     def setUp(self):
@@ -86,9 +99,9 @@ class AppTest(unittest.TestCase):
 
     def test_new_run_lists_registered_versions(self):
         self.add_run(self.database())
-        page = text(self.app.render("/new"))
-        self.assertIn("1.0.0", page)
-        self.assertIn("1.1.0", page)
+        page = self.app.render("/new")
+        labels = [o["label"] for o in find(page, "nr-version").options]
+        self.assertEqual(labels, ["16S amplicons, BV vs no BV 1.0.0", "16S amplicons, BV vs no BV 1.1.0"])
 
     def test_results_wait_for_a_successful_run(self):
         self.add_run(self.database(), status="RUNNING")
