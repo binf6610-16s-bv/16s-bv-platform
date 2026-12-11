@@ -1,0 +1,16 @@
+{
+    "computeEnvironmentName": "16s-bv-compute",
+    "type": "MANAGED",
+    "state": "ENABLED",
+    "computeResources": {
+        "type": "FARGATE",
+        "maxvCpus": 4,
+        "subnets": [
+            "SUBNET_ID_1",
+            "SUBNET_ID_2"
+        ],
+        "securityGroupIds": [
+            "SECURITY_GROUP_ID"
+        ]
+    }
+}

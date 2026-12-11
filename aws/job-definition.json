@@ -1,0 +1,103 @@
+{
+    "jobDefinitionName": "16s-bv-pipeline",
+    "type": "container",
+    "platformCapabilities": [
+        "FARGATE"
+    ],
+    "containerProperties": {
+        "image": "ECR_IMAGE_URI",
+        "command": [
+        "/bin/bash",
+        "/app/scripts/run_batch.sh"
+        ],
+        "executionRoleArn": "EXECUTION_ROLE_ARN",
+        "jobRoleArn": "JOB_ROLE_ARN",
+        "resourceRequirements": [
+            {
+                "type": "VCPU",
+                "value": "4"
+            },
+            {
+                "type": "MEMORY",
+                "value": "16384"
+            }
+        ],
+        "runtimePlatform": {
+            "operatingSystemFamily": "LINUX",
+            "cpuArchitecture": "X86_64"
+        },
+        "fargatePlatformConfiguration": {
+            "platformVersion": "1.4.0"
+        },
+        "ephemeralStorage": {
+            "sizeInGiB": 50
+        },
+        "networkConfiguration": {
+            "assignPublicIp": "ENABLED"
+        },
+    "environment": [
+        {
+            "name": "AWS_DEFAULT_REGION",
+            "value": "AWS_REGION"
+        },
+        {
+            "name": "S3_BUCKET",
+            "value": "s3-16s-bv-platform"
+        },
+        {
+            "name": "S3_INPUT_PREFIX",
+            "value": "input/smoke/"
+        },
+        {
+            "name": "S3_REFERENCE_KEY",
+            "value": "SMOKE_REFERENCE_KEY"
+        },
+        {
+            "name": "S3_OUTPUT_PREFIX",
+            "value": "results/smoke/RELEASE_TAG/"
+        },
+        {
+            "name": "SAMPLESHEET_RELATIVE_PATH",
+            "value": "samplesheet.csv"
+        },
+        {
+            "name": "THREADS",
+            "value": "4"
+        },
+        {
+            "name": "RAREFACTION_DEPTH",
+            "value": "10000"
+        },
+        {
+            "name": "SEED",
+            "value": "6610"
+        },
+        {
+            "name": "MIN_PREVALENCE",
+            "value": "0.1"
+        },
+        {
+            "name": "PIPELINE_VERSION",
+            "value": "RELEASE_TAG"
+        },
+        {
+            "name": "PIPELINE_COMMIT",
+            "value": "GIT_COMMIT_SHA"
+        }
+    ],
+        "logConfiguration": {
+            "logDriver": "awslogs",
+            "options": {
+                "awslogs-group": "/aws/batch/16s-bv",
+                "awslogs-region": "AWS_REGION",
+                "awslogs-stream-prefix": "pipeline"
+            }
+        }
+    },
+    "retryStrategy": {
+        "attempts": 1
+    },
+    "timeout": {
+        "attemptDurationSeconds": 14400
+    }
+}
