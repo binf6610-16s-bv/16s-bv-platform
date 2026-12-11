@@ -9,12 +9,19 @@ on:
 
 permissions:
   contents: read
+  id-token: write
 
 jobs:
   pipeline-ci:
     name: Build and Test Pipeline
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
+
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      S3_BUCKET: ${{ vars.S3_BUCKET }}
+      SMOKE_REFERENCE_KEY: ${{ vars.SMOKE_REFERENCE_KEY }}
+      SMOKE_INPUT_PREFIX: input/smoke/
 
     steps:
       - name: Checkout repository
@@ -43,3 +50,99 @@ jobs:
         run: |
           docker run --rm 16s-bv-pipeline:ci \
             bash scripts/run_tests.sh
+
+      - name: Validate CI configuration
+        if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          CI_AWS_ROLE_ARN: ${{ secrets.CI_AWS_ROLE_ARN }}
+        run: |
+          set -euo pipefail
+
+          : "${AWS_REGION:?AWS_REGION is required}"
+          : "${S3_BUCKET:?S3_BUCKET is required}"
+          : "${SMOKE_REFERENCE_KEY:?SMOKE_REFERENCE_KEY is required}"
+          : "${CI_AWS_ROLE_ARN:?CI_AWS_ROLE_ARN is required}"
+
+          echo "CI configuration validated successfully"
+
+
+      - name: Configure AWS credentials for CI
+        if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.CI_AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          mask-aws-account-id: true
+
+      - name: Download smoke dataset
+        if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+        run: |
+          set -euo pipefail
+
+          : "${S3_BUCKET:?S3_BUCKET is required}"
+          : "${SMOKE_REFERENCE_KEY:?SMOKE_REFERENCE_KEY is required}"
+
+          [[ "$SMOKE_REFERENCE_KEY" == "${SMOKE_INPUT_PREFIX}"* ]]
+
+          mkdir -p smoke
+
+          aws s3 sync \
+            "s3://${S3_BUCKET}/${SMOKE_INPUT_PREFIX}" \
+            smoke/ \
+            --only-show-errors
+
+          test -s smoke/samplesheet.csv
+
+          REFERENCE_PATH="smoke/${SMOKE_REFERENCE_KEY#"$SMOKE_INPUT_PREFIX"}"
+
+          test -s "$REFERENCE_PATH"
+
+          FASTQ_COUNT=$(find smoke/fastq -type f -name "*.fastq.gz" | wc -l)
+
+          echo "Downloaded FASTQ files: $FASTQ_COUNT"
+
+          if [[ "$FASTQ_COUNT" -ne 34 ]]; then
+            echo "ERROR: Expected 34 FASTQ files"
+            exit 1
+          fi
+
+          echo "Smoke dataset downloaded successfully"
+          du -sh smoke/
+
+      - name: Clear AWS credentials
+        if: always()
+        run: |
+          {
+            echo "AWS_ACCESS_KEY_ID="
+            echo "AWS_SECRET_ACCESS_KEY="
+            echo "AWS_SESSION_TOKEN="
+          } >> "$GITHUB_ENV"
+
+      - name: Run end-to-end smoke test
+        if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+        run: |
+          set -euo pipefail
+
+          mkdir -p results/ci-smoke-test
+
+          REFERENCE_PATH="${SMOKE_REFERENCE_KEY#"$SMOKE_INPUT_PREFIX"}"
+
+          docker run --rm \
+            --platform linux/amd64 \
+            -v "$(pwd)/smoke:/data/smoke:ro" \
+            -v "$(pwd)/results:/results" \
+            16s-bv-pipeline:ci \
+            bash scripts/run_smoke_test.sh \
+            /data/smoke/samplesheet.csv \
+            "/data/smoke/${REFERENCE_PATH}" \
+            /results/ci-smoke-test
+
+      - name: Upload smoke test diagnostics
+        if: always() && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-test-diagnostics
+          path: |
+            results/ci-smoke-test/logs/
+          retention-days: 7
+          if-no-files-found: warn
