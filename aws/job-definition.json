@@ -15,11 +15,11 @@
         "resourceRequirements": [
             {
                 "type": "VCPU",
-                "value": "4"
+                "value": "16"
             },
             {
                 "type": "MEMORY",
-                "value": "16384"
+                "value": "65536"
             }
         ],
         "runtimePlatform": {
@@ -62,7 +62,7 @@
         },
         {
             "name": "THREADS",
-            "value": "4"
+            "value": "16"
         },
         {
             "name": "RAREFACTION_DEPTH",
@@ -98,6 +98,6 @@
         "attempts": 1
     },
     "timeout": {
-        "attemptDurationSeconds": 14400
+        "attemptDurationSeconds": 28800
     }
 }
