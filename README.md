@@ -15,7 +15,7 @@ A Dash app with SQLite (`platform/`) registers both pipelines and their versions
 ## Layout (to be filled in)
 - `pipeline/`: the 16S pipeline and its Dockerfile
 - `variant-call/`: the variant-call pipeline
-- `platform/`: the Dash app, the SQLite schema, the register scripts
+- `platform/`: the Dash app, the SQLite schema, the register scripts. How to set it up and run it: [platform/README.md](platform/README.md)
 - `aws/`: job-definition templates
 - `.github/workflows/`: CI and CD
 
