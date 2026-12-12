@@ -125,11 +125,38 @@ class S3BrowserTest(unittest.TestCase):
         failed = self.s3b.on_upload(1, "run-b", encoded, [n for n, _ in FILES])
         self.assertIn("already has files", failed.children)
 
-    def test_listing_shows_a_message_when_s3_cannot_be_reached(self):
+    def test_errors_never_show_aws_text(self):
+        secret = "User: arn:aws:iam::123456789012:user/16s-bv-platform-app is not authorized"
+
         class Broken:
             def list_objects_v2(self, **_):
-                raise RuntimeError("Unable to locate credentials")
-        self.assertIn("Unable to locate credentials", self.s3b.listing(Broken(), "").children)
+                raise RuntimeError(secret)
+
+            def put_object(self, **_):
+                raise RuntimeError(secret)
+        shown = self.s3b.listing(Broken(), "input/").children
+        self.assertIn("Could not list input/", shown)
+        self.assertNotIn("123456789012", shown)
+        self.s3b.client = lambda: Broken()
+        encoded = [f"data:x;base64,{base64.b64encode(d).decode()}" for _, d in FILES]
+        failed = self.s3b.on_upload(1, "run-c", encoded, [n for n, _ in FILES]).children
+        self.assertNotIn("123456789012", failed)
+
+    def test_top_shows_input_and_results_without_listing_the_bucket(self):
+        class NoRoot(FakeS3):
+            def list_objects_v2(self, Bucket, Prefix="", **kw):
+                if not Prefix.startswith(("input/", "results/")):
+                    raise RuntimeError("AccessDenied")
+                return super().list_objects_v2(Bucket, Prefix, **kw)
+        s3 = NoRoot(self.s3.objects)
+        top = str(self.s3b.listing(s3, ""))
+        self.assertIn("'prefix': 'input/'", top)
+        self.assertIn("'prefix': 'results/'", top)
+        self.assertNotIn("README.txt", top)
+        self.assertIn("'prefix': 'input/smoke/'", str(self.s3b.listing(s3, "input/")))
+
+    def test_page_starts_at_input(self):
+        self.assertIn("data='input/'", str(self.s3b.page(lambda title, *c: c, lambda t: t)))
 
     def test_listing_has_folder_and_download_buttons(self):
         text = str(self.s3b.listing(self.s3, "input/smoke/"))

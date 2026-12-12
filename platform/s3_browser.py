@@ -17,6 +17,7 @@ import csv
 import io
 import posixpath
 import re
+import sys
 
 from dash import ALL, Input, Output, State, callback, ctx, dcc, html, no_update
 
@@ -25,7 +26,8 @@ import submit
 BUCKET = submit.BUCKET
 REGION = submit.REGION
 UPLOADS = "input/uploads/"
-READABLE = ("input/", "results/")
+READABLE = ("input/", "results/")       # the platform user may list and read only these
+START = "input/"
 FOLDER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 FILE_PATH = re.compile(r"[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*")
 
@@ -122,11 +124,22 @@ def _size(n):
         n /= 1024
 
 
+def _log(what, error):
+    """AWS's own message can hold the account number, so it goes to the app's console, never the page."""
+    print(f"s3_browser: {what}: {error}", file=sys.stderr)
+
+
 def listing(s3, prefix):
-    try:
-        folders, files = list_folder(s3, prefix)
-    except Exception as e:                                   # no credentials, no access, no network
-        return html.P(f"Could not list s3://{BUCKET}/{prefix}: {e}", className="error")
+    if not prefix.startswith(READABLE):                      # the top: only input/ and results/ can be opened
+        folders, files = list(READABLE), []
+        prefix = ""
+    else:
+        try:
+            folders, files = list_folder(s3, prefix)
+        except Exception as e:                               # no credentials, no access, no network
+            _log(f"listing {prefix}", e)
+            return html.P(f"Could not list {prefix}. Check that the app has the platform's AWS access.",
+                          className="error")
     crumbs = [html.Button(BUCKET, id={"type": "s3-open", "prefix": ""}, n_clicks=0, className="link")]
     walked = ""
     for part in [p for p in prefix.split("/") if p]:
@@ -151,9 +164,9 @@ def listing(s3, prefix):
 def page(make_page, make_note):
     return make_page(
         "S3 data",
-        make_note(f"Folders and files in s3://{BUCKET}/. Click a folder to open it, and Download to save a file. "
+        make_note(f"The input/ and results/ folders of s3://{BUCKET}/. Click a folder to open it, and Download to save a file. "
                   f"Uploads go to input/uploads/; give that folder to the New run form as its input."),
-        dcc.Store(id="s3-prefix", data=""),
+        dcc.Store(id="s3-prefix", data=START),
         dcc.Download(id="s3-download"),
         html.Div(id="s3-listing"),
         html.H3("Upload a samplesheet with its files"),
@@ -179,7 +192,7 @@ def on_open(clicks):
 
 @callback(Output("s3-listing", "children"), Input("s3-prefix", "data"), Input("s3-upload-status", "children"))
 def on_show(prefix, _status):
-    return listing(client(), prefix or "")
+    return listing(client(), START if prefix is None else prefix)
 
 
 @callback(Output("s3-download", "data"), Input({"type": "s3-get", "key": ALL}, "n_clicks"), prevent_initial_call=True)
@@ -187,7 +200,11 @@ def on_download(clicks):
     if not ctx.triggered_id or not any(clicks):
         return no_update
     key = ctx.triggered_id["key"]
-    return dcc.send_bytes(download(client(), key), posixpath.basename(key))
+    try:
+        return dcc.send_bytes(download(client(), key), posixpath.basename(key))
+    except Exception as e:
+        _log(f"downloading {key}", e)
+        return no_update
 
 
 @callback(Output("s3-chosen", "children"), Input("s3-files", "filename"))
@@ -209,5 +226,7 @@ def on_upload(_clicks, folder, contents, names):
     except UploadError as e:
         return html.P(str(e), className="error")
     except Exception as e:                               # AWS refused, or no network
-        return html.P(f"The upload failed: {e}", className="error")
+        _log(f"uploading to {folder}", e)
+        return html.P("The upload failed. Check that the app has the platform's AWS access, or ask the AWS host.",
+                      className="error")
     return html.P(f"Uploaded {len(keys)} files to s3://{BUCKET}/{target}. Use that folder as the input on New run.")
