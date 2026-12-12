@@ -4,7 +4,7 @@
     "state": "ENABLED",
     "computeResources": {
         "type": "FARGATE",
-        "maxvCpus": 4,
+        "maxvCpus": 16,
         "subnets": [
             "SUBNET_ID_1",
             "SUBNET_ID_2"
