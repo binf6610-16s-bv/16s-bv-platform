@@ -58,6 +58,23 @@ class NamedGeneraPanel(unittest.TestCase):
         self.assertEqual([r["differs"] for r in table.data], ["yes", "no", ""])
         self.assertEqual(table.data[2]["bv"], "Not tested")
 
+    @unittest.skipUnless(HAS_DASH, "needs dash and plotly")
+    def test_blank_values_and_infinite_fold_change(self):
+        from dash import dash_table
+        self.db.execute("UPDATE differential_genera SET fdr = NULL, mean_share_bv = NULL WHERE genus = 'Gardnerella'")
+        self.db.execute("UPDATE differential_genera SET log2_fold_change = -1e999 WHERE genus = 'Lactobacillus'")
+        part = named_genera.panel(self.db, 1)
+        table = next(c for c in part.children if isinstance(c, dash_table.DataTable))
+        self.assertEqual(table.data[0]["fold"], "only in no BV")
+        self.assertEqual(table.data[1]["fdr"], "Not available")
+        self.assertEqual(table.data[1]["bv"], "Not available")
+        self.assertEqual(table.data[1]["differs"], "Not available")
+
+    @unittest.skipUnless(HAS_DASH, "needs dash and plotly")
+    def test_empty_run_uses_the_question_as_heading(self):
+        self.db.execute("DELETE FROM samples WHERE grp IN ('bv', 'no_bv')")
+        self.assertEqual(named_genera.panel(self.db, 1).children[0].children, named_genera.QUESTION)
+
 
 if __name__ == "__main__":
     unittest.main()

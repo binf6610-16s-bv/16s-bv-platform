@@ -7,9 +7,25 @@ For Lactobacillus, Gardnerella and Fannyhessea, the panel shows each BV and no-B
     stats(con, run_id)   dict genus -> step 11's row, or None if step 11 did not test it
     panel(con, run_id)   Dash component for the results page (the "named_genera" slot)
 """
+import math
+
 import pandas as pd
 
 GENERA = ["Lactobacillus", "Gardnerella", "Fannyhessea"]
+QUESTION = "How do Lactobacillus, Gardnerella and Fannyhessea compare between the groups?"
+MISSING = "Not available"
+
+
+def _pct(value):
+    return MISSING if value is None else f"{100 * value:.1f} %"
+
+
+def _fold(value):
+    if value is None:
+        return MISSING
+    if math.isinf(value):                      # the genus is in only one group
+        return "only in BV" if value > 0 else "only in no BV"
+    return f"{value:.2f}"
 
 
 def data(con, run_id):
@@ -39,7 +55,7 @@ def panel(con, run_id):
 
     frame = data(con, run_id)
     if frame.empty:
-        return html.Div([html.H4("Selected genera"), html.P("No BV or no-BV swabs in this run.")])
+        return html.Div([html.H4(QUESTION), html.P("No BV or no-BV swabs in this run.")])
 
     frame["share (%)"] = 100 * frame["share"]
     frame["group"] = frame["grp"].map({"bv": "BV", "no_bv": "No BV"})
@@ -53,11 +69,12 @@ def panel(con, run_id):
                          "differs": ""})
         else:
             _, bv, no_bv, fold, fdr = row
-            rows.append({"genus": genus, "bv": f"{100 * bv:.1f} %", "no_bv": f"{100 * no_bv:.1f} %",
-                         "fold": f"{fold:.2f}", "fdr": f"{fdr:.2g}", "differs": "yes" if fdr < 0.05 else "no"})
+            rows.append({"genus": genus, "bv": _pct(bv), "no_bv": _pct(no_bv), "fold": _fold(fold),
+                         "fdr": MISSING if fdr is None else f"{fdr:.2g}",
+                         "differs": MISSING if fdr is None else ("yes" if fdr < 0.05 else "no")})
 
     return html.Div([
-        html.H4("How do Lactobacillus, Gardnerella and Fannyhessea compare between the groups?"),
+        html.H4(QUESTION),
         html.P("Each dot is one swab's share of its reads. A genus differs between the groups at FDR < 0.05 "
                "(step 11). Fannyhessea is the genus under which SILVA files Atopobium vaginae."),
         dcc.Graph(figure=figure),
