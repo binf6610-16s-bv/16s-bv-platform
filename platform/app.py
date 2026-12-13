@@ -242,10 +242,12 @@ def results_page(con, run_id):
 
 # --- S3 -------------------------------------------------------------------------------------
 
+# Imported here, before create_app(), so its callbacks are registered when the app starts.
+import s3_browser  # noqa: E402
+
+
 def s3_page(con):
-    return _page("S3 data", _note("The input and results folders in s3://s3-16s-bv-platform/ will be listed here."))
-
-
+    return s3_browser.page(_page, _note)
 
 def sync_statuses_if_due(con, batch=None):
     """Synchronize AWS Batch statuses if no recent poll has occurred."""
