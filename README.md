@@ -12,8 +12,11 @@ A Dash app with SQLite (`platform/`) registers both pipelines and their versions
 - A teammate reviews each PR; merge only when CI passes.
 - No keys, passwords or AWS account IDs in this repository. CD's key lives only in GitHub secrets.
 
-## Layout (to be filled in)
-- `pipeline/`: the 16S pipeline and its Dockerfile
+## Layout
+- `pipeline/`: the 16S pipeline, scientific scripts, dependencies,
+  tests and documentation. See [pipeline/README.md](pipeline/README.md).
+- `Dockerfile`: container definition for the 16S pipeline.
+- `scripts/`: pipeline testing, output validation and AWS Batch deployment.
 - `variant-call/`: the variant-call pipeline
 - `platform/`: the Dash app, the SQLite schema, the register scripts. How to set it up and run it: [platform/README.md](platform/README.md)
 - `aws/`: job-definition templates
